@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Double-click or double-tap the selected feed tab to jump to the newest posts.
+
 - Show multi-image posts in a compact grid and open the viewer at the selected image.
 - Activate links, mentions and hashtags directly from selectable post text.
 

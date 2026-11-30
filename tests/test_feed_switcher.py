@@ -1,25 +1,59 @@
 """Native content-measured header action priority with invented feed names."""
 
 import unittest
-from types import SimpleNamespace
 
 from gtk_support import DISPLAY, settle
 
 if DISPLAY:
     from gi.repository import Adw, Gtk
 
+    from skyloom.feed_switcher import FeedSwitcher
+    from skyloom.interactions import Interactions
+
 
 @unittest.skipUnless(DISPLAY, "GNOME GTK display required")
 class FeedSwitcherTests(unittest.TestCase):
-    def test_names_win_then_compose_then_refresh_without_visibility_feedback(self):
-        from skyloom.feed_switcher import FeedSwitcher
+    def make_window(self, **kwargs):
+        window = Adw.Window(**kwargs)
+        self.addCleanup(window.destroy)
+        window.interactions = Interactions(window)
+        return window
 
+    def test_double_press_only_jumps_on_the_already_selected_tab(self):
+        window = self.make_window()
+        picker = Gtk.DropDown.new_from_strings(["Following", "Invented feed"])
+        switcher = FeedSwitcher(picker, window)
+        jumps = []
+        window.interactions.top = lambda: jumps.append(picker.get_selected())
+        tab = switcher.buttons[1]
+        controller = next(
+            event
+            for event in tab.observe_controllers()
+            if isinstance(event, Gtk.GestureClick)
+            and event.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+        )
+        controller.emit("pressed", 1, 0.0, 0.0)
+        tab.set_active(True)
+        controller.emit("pressed", 2, 0.0, 0.0)
+        self.assertEqual(picker.get_selected(), 1)
+        self.assertEqual(jumps, [])
+        controller.emit("pressed", 1, 0.0, 0.0)
+        self.assertEqual(jumps, [])
+        controller.emit("pressed", 2, 0.0, 0.0)
+        self.assertEqual(jumps, [1])
+
+        picker.set_model(Gtk.StringList.new(["Following"]))
+        only_tab = switcher.buttons[0]
+        only_tab.set_active(False)
+        self.assertTrue(only_tab.get_active())
+
+    def test_names_win_then_compose_then_refresh_without_visibility_feedback(self):
         picker = Gtk.DropDown.new_from_strings(["Following", "Invented feed"])
         compose = Gtk.Button(icon_name="list-add-symbolic")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic")
-        switcher = FeedSwitcher(picker, SimpleNamespace(), (compose, refresh))
-        window = Adw.Window(content=switcher, default_height=80)
-        self.addCleanup(window.destroy)
+        window = self.make_window(default_height=80)
+        switcher = FeedSwitcher(picker, window, (compose, refresh))
+        window.set_content(switcher)
         window.present()
 
         def resize(width):

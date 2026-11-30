@@ -4,6 +4,24 @@ Live-account interoperability and human accessibility/hardware acceptance remain
 open; see [ROADMAP.md](ROADMAP.md). Default-renderer scrolling has no accepted
 matched performance baseline. Distribution follow-up is tracked in the roadmap.
 
+## Feed tab jump to top — 30 November 2026
+
+Double-pressing the selected tab uses the same head fetch and reading-position
+Undo as Home. Starting the double press on another tab switches feeds while
+preserving the destination's reading position. The compact dropdown opens
+through its usual single press.
+
+Lint, desktop entry and schema validation passed. The offline x86_64 build
+exported and installed as
+`c56392989e2336820ea9f6c0198e00981abea81ea8af2cdc292cc2eee73356e9`.
+The 414-test checkout run in the GNOME 51 Flatpak runtime ended with four
+assertion failures and six errors. The failures included media viewport,
+text selection and feed-selector layout checks. The run also reported video
+fixture preparation errors. The focused installed rerun passed the feed-tab
+gesture, feed-selector layout, and Home head-fetch and Undo checks. The full
+installed offline demo smoke passed. Physical pointer and touch input remain
+unverified.
+
 ## Multi-image post grids and text links — 20 November 2026
 
 Shared post rows arrange multiple photos in two columns, cap preview heights,

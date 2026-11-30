@@ -51,8 +51,8 @@ revoke the app password in Bluesky.
   after a timeout, check your profile before retrying.
 - New-post notifications keep your reading position. Go to top jumps to the
   newest posts. A “Where you left off” marker identifies the previous position
-  when it remains in the feed, and Undo returns there. Double-click Home or use
-  Ctrl+Home to fetch the newest page.
+  when it remains in the feed, and Undo returns there. Double-click or double-tap
+  Home or the selected feed tab, or use Ctrl+Home, to fetch the newest page.
 - Select a conversation position pill on Home to preview a reply’s parent when
   that post is already in the feed. Open conversation continues into the thread.
 - Delete your own posts from their post menu. Deletion asks for confirmation and

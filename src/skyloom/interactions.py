@@ -259,14 +259,20 @@ class Interactions:
         return True
 
     def install_destination(self, widget, destination):
+        widget.set_tooltip_text(
+            f"{destination.title()} · double-click or double-tap when active to go to the top"
+        )
+        return self.install_top_gesture(widget, lambda: self.destination() == destination)
+
+    def install_top_gesture(self, widget, is_active):
         armed = False
 
         def pressed(gesture, count, _x, _y):
             nonlocal armed
             if count == 1:
-                armed = self.destination() == destination
+                armed = is_active()
             elif count == 2:
-                if armed and self.destination() == destination:
+                if armed and is_active():
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                     self.top()
                 armed = False
@@ -276,9 +282,6 @@ class Interactions:
         )
         gesture.connect("pressed", pressed)
         widget.add_controller(gesture)
-        widget.set_tooltip_text(
-            f"{destination.title()} · double-click or double-tap when active to go to the top"
-        )
         return gesture
 
     def offer_undo(self, title, callback, view=None):

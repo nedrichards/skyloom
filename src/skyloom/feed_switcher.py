@@ -112,12 +112,19 @@ class FeedSwitcher(Gtk.Box):
         if self.model:
             for index in range(self.model.get_n_items()):
                 name = self.model.get_item(index).get_string()
-                button = Gtk.ToggleButton(label=name, tooltip_text=name, hexpand=True)
+                button = Gtk.ToggleButton(
+                    label=name,
+                    tooltip_text=f"{name} · double-click or double-tap when active to go to the top",
+                    hexpand=True,
+                )
                 button.add_css_class("flat")
                 if self.buttons:
                     button.set_group(self.buttons[0])
                 button.set_active(index == selected)
                 button.connect("toggled", self.chosen, index)
+                self.window.interactions.install_top_gesture(
+                    button, lambda index=index: self.picker.get_selected() == index
+                )
                 self.strip.append(button)
                 self.buttons.append(button)
         self.queue_resize()
@@ -126,6 +133,8 @@ class FeedSwitcher(Gtk.Box):
     def chosen(self, button, index):
         if button.get_active() and self.picker.get_selected() != index:
             self.picker.set_selected(index)
+        elif not button.get_active() and self.model.get_n_items() == 1:
+            button.set_active(True)
 
     def selection_changed(self, *_args):
         selected = self.picker.get_selected()
