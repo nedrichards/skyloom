@@ -5,6 +5,7 @@
 - Retry incomplete sign-out cleanup and keep local writes blocked while it is
   pending. Remove the saved session once local cleanup succeeds.
 - Retain confirmed notification seen state when showing a staged update.
+- Show a retry in the current viewport when fetching the newest posts fails.
 
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 

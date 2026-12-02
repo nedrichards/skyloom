@@ -909,6 +909,8 @@ class Window(Adw.ApplicationWindow):
         cursor = None if reset else pager.cursor
         if not reset and not cursor:
             return
+        if reset:
+            view.feed.clear_refresh_error()
         view.paging.begin(
             "Refreshing…" if pager.posts else "Loading your feed…", reset=reset and not pager.posts
         )
@@ -948,7 +950,7 @@ class Window(Adw.ApplicationWindow):
         def cached(page, msg):
             if generation != self.generation:
                 return
-            if page.posts and not pager.posts:
+            if page is not None and page.posts and not pager.posts:
                 pager.merge(page, reset=True)
                 view.set_posts(pager.posts)
             view.load_more = lambda: self.load_feed(feed, reset=reset)
@@ -956,18 +958,23 @@ class Window(Adw.ApplicationWindow):
             if feed == self.feed_id:
                 self.sync_offline()
                 self.finish_home_startup()
+                if reset and pager.posts:
+                    view.feed.refresh_failed(msg)
 
         def failed(msg):
             if generation == self.generation:
                 if reset:
                     self.interactions.policy(key).finished(time.time(), False)
-                submit_request(
-                    self,
-                    key,
-                    self.service.cached(feed),
-                    lambda p: cached(p, msg),
-                    lambda _m: cached(type("Empty", (), {"posts": ()})(), msg),
-                )
+                if pager.posts:
+                    cached(None, msg)
+                else:
+                    submit_request(
+                        self,
+                        key,
+                        self.service.cached(feed),
+                        lambda p: cached(p, msg),
+                        lambda _m: cached(None, msg),
+                    )
 
         submit_request(self, key, self.feed_page(feed, cursor), loaded, failed)
 

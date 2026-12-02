@@ -13,6 +13,49 @@ if DISPLAY:
 
 @unittest.skipUnless(DISPLAY, "GNOME GTK display required")
 class StartupTests(StartupFixture, unittest.TestCase):
+    def test_failed_feed_head_jump_offers_retry_at_the_reading_position(self):
+        from dataclasses import replace
+
+        from skyloom.errors import UserError
+
+        service = self.app.service
+        first = service.posts[0]
+        service.posts = [replace(first, uri=f"{first.uri}-{i}") for i in range(40)]
+        original = service.feed
+        attempts = []
+
+        async def feed(feed_id, cursor=None):
+            attempts.append((feed_id, cursor))
+            if len(attempts) == 1:
+                raise UserError("Invented feed timeout")
+            return await original(feed_id, cursor)
+
+        self.app.settings.set_boolean("load-images", False)
+        service.feed = feed
+        self.open(self.restored_account)
+        self.window.is_active = lambda: True
+        self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
+        self.wait(lambda: not self.window.startup_pending and not self.window.page_requests)
+        view = self.window.feed_view()
+        adjustment = view.scroll.get_vadjustment()
+        self.wait(lambda: adjustment.get_upper() > adjustment.get_page_size() + 2500)
+        adjustment.set_value(2500)
+        self.assertTrue(settle(self.window, ready=lambda: not view.interaction.at_top()))
+        position = adjustment.get_value()
+
+        self.assertTrue(self.window.interactions.top())
+        self.wait(lambda: view.feed.refresh_error is not None)
+        toast = view.feed.refresh_error
+        self.assertIn("Invented feed timeout", toast.get_title())
+        self.assertEqual(toast.get_button_label(), "Try again")
+        self.assertAlmostEqual(adjustment.get_value(), position, delta=1)
+        self.assertEqual(len(attempts), 1)
+
+        toast.emit("button-clicked")
+        self.wait(lambda: not view.paging.busy and view.interaction.at_top())
+        self.assertIsNone(view.feed.refresh_error)
+        self.assertEqual(attempts, [("following", None), ("following", None)])
+
     def test_staged_notifications_apply_the_confirmed_seen_cutoff(self):
         from dataclasses import replace
 

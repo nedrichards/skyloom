@@ -1,5 +1,7 @@
 """Transient feed ordering, arrivals and gap traversal, separate from checkpoints."""
 
+from gi.repository import Adw
+
 from .feed_state import FeedGap
 
 
@@ -10,6 +12,43 @@ class FeedCoordination:
         self.unseen = set()
         self.gap_states = {}
         self.gap_attempted = set()
+        self.refresh_error = None
+        unmap = view.connect("unmap", self.clear_refresh_error)
+        view.cleanups.append(lambda: view.disconnect(unmap))
+        view.cleanups.append(self.clear_refresh_error)
+
+    def clear_refresh_error(self, *_args):
+        toast, self.refresh_error = self.refresh_error, None
+        if toast is not None:
+            toast.dismiss()
+
+    def refresh_failed(self, message):
+        if self.window.interactions.current_view() is not self.view:
+            return
+        self.clear_refresh_error()
+        generation = self.window.generation
+        toast = Adw.Toast(
+            title=f"Couldn’t load newest posts. {message}",
+            button_label="Try again",
+            use_markup=False,
+        )
+        self.refresh_error = toast
+
+        def retry(_toast):
+            if (
+                self.refresh_error is toast
+                and generation == self.window.generation
+                and self.window.interactions.current_view() is self.view
+            ):
+                self.window.refresh()
+
+        def dismissed(_toast):
+            if self.refresh_error is toast:
+                self.refresh_error = None
+
+        toast.connect("button-clicked", retry)
+        toast.connect("dismissed", dismissed)
+        self.window.overlay.add_toast(toast)
 
     def autoload_gap(self):
         if len(self.gap_attempted) >= 8:
