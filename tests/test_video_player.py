@@ -152,7 +152,7 @@ class VideoPlayerTests(unittest.TestCase):
         fixture.window.generation = 1
         callbacks = []
 
-        def submit(coro, success, failure):
+        def submit(coro, success, failure, *, automatic_media=False):
             coro.close()
             callbacks.append((success, failure))
 

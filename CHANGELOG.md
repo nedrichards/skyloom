@@ -8,6 +8,8 @@
 - Show a retry in the current viewport when fetching the newest posts fails.
 - Show the video publishing phase and keep the draft when cancelling before
   post creation begins.
+- Limit automatic viewport media admission so foreground actions can run and
+  resume deferred previews when capacity opens.
 
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 

@@ -122,6 +122,41 @@ class WorkerTests(unittest.TestCase):
             worker.close()
         self.assertFalse(worker.thread.is_alive())
 
+    def test_automatic_media_defers_until_a_slot_reopens_and_leaves_foreground_capacity(self):
+        from skyloom.worker import MAX_AUTOMATIC_MEDIA, MEDIA_DEFERRED, Worker
+
+        worker = Worker()
+        self.addCleanup(worker.close)
+        loop = GLib.MainLoop()
+        resumed = []
+
+        async def pending():
+            await asyncio.Event().wait()
+
+        async def foreground():
+            return "foreground completed"
+
+        accepted = [
+            worker.submit(pending(), automatic_media=True) for _ in range(MAX_AUTOMATIC_MEDIA)
+        ]
+        for _ in range(40):
+            self.assertIs(worker.submit(pending(), automatic_media=True), MEDIA_DEFERRED)
+        self.assertEqual(worker.submit(foreground()).result(timeout=3), "foreground completed")
+
+        def resume():
+            resumed.append(worker.submit(pending(), automatic_media=True))
+            loop.quit()
+
+        worker.media_available = resume
+        self.assertTrue(accepted[0].cancel())
+        deadline = GLib.timeout_add(3000, lambda: (loop.quit(), True)[1])
+        try:
+            loop.run()
+        finally:
+            GLib.source_remove(deadline)
+        self.assertEqual(len(resumed), 1)
+        self.assertIsNot(resumed[0], MEDIA_DEFERRED)
+
 
 @unittest.skipUnless(RUNTIME, "GNOME 51 GI runtime required")
 class ImageTests(unittest.TestCase):

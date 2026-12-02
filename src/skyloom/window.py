@@ -69,6 +69,7 @@ class Window(Adw.ApplicationWindow):
         self.refresh_monitor = None
         self.auto_feeds = set()
         self.interactions = Interactions(self)
+        self.worker.media_available = self.resume_visible_media
         self.motion = Feedback(self)
         self.images.auto_download_allowed = lambda: not self.automatic_pause_reason()
         self.feed_id = "following"
@@ -151,6 +152,11 @@ class Window(Adw.ApplicationWindow):
     def toast(self, text):
         self.last_toast = Adw.Toast(title=text, timeout=5)
         self.overlay.add_toast(self.last_toast)
+
+    def resume_visible_media(self):
+        view = self.interactions.current_view()
+        if view is not None and view.media_deferred:
+            view.queue_check()
 
     def open_uri(self, uri):
         from .domain import safe_url

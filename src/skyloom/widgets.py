@@ -20,6 +20,7 @@ from .motion import allowed as motion_allowed
 from .pagination import AutoPager
 from .richtext import markup
 from .thread_context import ThreadContext
+from .worker import MEDIA_DEFERRED
 
 
 class PreviewTexture(Gtk.Widget):
@@ -181,10 +182,14 @@ class PendingMedia:
 
     def start(self):
         if self.active:
-            return
+            return True
+        future = self.load(automatic_media=True)
+        if future is MEDIA_DEFERRED:
+            return False
         self.active = True
         self.view.pending_media.discard(self)
-        self.future = self.load()
+        self.future = future
+        return True
 
     def release(self):
         if not self.active:
@@ -223,7 +228,7 @@ def start_image(widget, load, owner=None, release=lambda: None):
 
 
 def remember_request(pending, future):
-    if pending is None or future is None:
+    if pending is None or future is None or future is MEDIA_DEFERRED:
         return
     pending.append(future)
 
@@ -273,7 +278,7 @@ def avatar(author, window, size=44, *, pending=None, widget=None):
             w.set_custom_image(None)
             window.images.unbind(w)
 
-        def load():
+        def load(*, automatic_media=False):
             cached = getattr(window.images, "cache", {}).get((author.avatar, author.avatar_local))
             if cached is not None:
                 loaded(cached)
@@ -281,6 +286,7 @@ def avatar(author, window, size=44, *, pending=None, widget=None):
             future = window.worker.submit(
                 window.images.get(author.avatar, local=author.avatar_local),
                 image_callback(w, loaded),
+                automatic_media=automatic_media,
             )
             remember_request(pending, future)
             return future
@@ -584,6 +590,7 @@ class FeedView(Gtk.Box):
         self.pending_update = None
         self.pending_media = set()
         self.media_bindings = set()
+        self.media_deferred = False
         self.update_notice = UpdateNotice(self)
         self.connect("unmap", self.update_notice.unmap)
         self.post_updated = lambda _post: None
@@ -873,10 +880,12 @@ class FeedView(Gtk.Box):
         item.get_child().set_child(None)
 
     def release_media(self):
+        self.media_deferred = False
         for request in tuple(self.media_bindings):
             request.release()
 
     def load_visible_media(self):
+        self.media_deferred = False
         height = self.scroll.get_height()
         for request in tuple(self.media_bindings):
             widget = request.widget
@@ -892,8 +901,9 @@ class FeedView(Gtk.Box):
             elif (
                 bounds.origin.y + bounds.size.height >= -height * 0.5
                 and bounds.origin.y <= height * 1.5
+                and not request.start()
             ):
-                request.start()
+                self.media_deferred = True
 
     def paging_changed(self):
         for footer in list(self.footers):
@@ -1789,11 +1799,12 @@ class PostRow(Gtk.Box):
 
                 self.image_releases.append((picture, release))
 
-                def load():
+                def load(*, automatic_media=False):
                     future = window.worker.submit(
                         window.images.get(source.thumbnail),
                         image_callback(picture, loaded),
                         image_callback(picture, failed),
+                        automatic_media=automatic_media,
                     )
                     remember_request(self.pending, future)
                     return future
@@ -2009,7 +2020,7 @@ class PostRow(Gtk.Box):
 
             self.image_releases.append((pic, release))
 
-            def load():
+            def load(*, automatic_media=False):
                 cached = getattr(self.window.images, "cache", {}).get((media.url, media.local))
                 if cached is not None:
                     loaded(cached)
@@ -2018,6 +2029,7 @@ class PostRow(Gtk.Box):
                     self.window.images.get(media.url, media.local),
                     image_callback(pic, loaded),
                     image_callback(pic, failed),
+                    automatic_media=automatic_media,
                 )
                 remember_request(self.pending, future)
                 return future

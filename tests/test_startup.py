@@ -13,6 +13,40 @@ if DISPLAY:
 
 @unittest.skipUnless(DISPLAY, "GNOME GTK display required")
 class StartupTests(StartupFixture, unittest.TestCase):
+    def test_visible_media_deferred_by_worker_capacity_loads_when_a_slot_opens(self):
+        from dataclasses import replace
+
+        from skyloom.domain import Media
+        from skyloom.widgets import PreviewTexture
+        from skyloom.worker import MAX_AUTOMATIC_MEDIA
+
+        async def pending():
+            await asyncio.Event().wait()
+
+        blockers = [
+            self.app.worker.submit(pending(), automatic_media=True)
+            for _ in range(MAX_AUTOMATIC_MEDIA)
+        ]
+        service = self.app.service
+        service.posts[0] = replace(
+            service.posts[0], images=(Media("demo-landscape", "Invented landscape", local=True),)
+        )
+        self.open(self.restored_account)
+        self.window.is_active = lambda: True
+        self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
+        self.wait(lambda: self.window.feed_views["following"].media_deferred)
+        view = self.window.feed_views["following"]
+        request = next(
+            request
+            for request in view.pending_media
+            if isinstance(request.widget, PreviewTexture) and request.widget.get_mapped()
+        )
+        self.assertFalse(request.active)
+        for blocker in blockers:
+            blocker.cancel()
+        self.wait(lambda: request.widget.get_paintable() is not None)
+        self.assertTrue(request.active)
+
     def test_failed_feed_head_jump_offers_retry_at_the_reading_position(self):
         from dataclasses import replace
 

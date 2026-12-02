@@ -161,6 +161,8 @@ Multi-image posts pass their ordered attachments and clicked index to the
 viewer. Each selection resets zoom and scroll, releases the outgoing texture,
 and cancels and supersedes its request. The viewer loads only the selected
 image and updates its description and original-image action together.
+Automatic viewport media uses at most three worker slots. The mapped view
+rechecks deferred requests when capacity opens, using then-current geometry.
 Inline `Gtk.Video`
 controls are created on the first explicit play action, not while binding a feed
 thumbnail. Thumbnail badge changes use opacity rather than changing layout.

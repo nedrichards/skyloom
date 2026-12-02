@@ -240,7 +240,7 @@ class ContentTests(unittest.TestCase):
 
         jobs = []
 
-        def submit(coro, *_args):
+        def submit(coro, *_args, automatic_media=False):
             coro.close()
             job = SimpleNamespace(cancelled=False, add_done_callback=lambda _callback: None)
             job.cancel = lambda: setattr(job, "cancelled", True)
@@ -807,7 +807,7 @@ class ContentTests(unittest.TestCase):
 
         cancelled = []
 
-        def submit(coro, *_args):
+        def submit(coro, *_args, automatic_media=False):
             coro.close()
             return SimpleNamespace(
                 cancel=lambda: cancelled.append(True), add_done_callback=lambda _callback: None
@@ -999,7 +999,7 @@ class ContentTests(unittest.TestCase):
 
         callbacks = []
 
-        def submit(coro, loaded, failed):
+        def submit(coro, loaded, failed, *, automatic_media=False):
             coro.close()
             callbacks.append((loaded, failed))
 
@@ -1052,7 +1052,7 @@ class ContentTests(unittest.TestCase):
 
         failures = []
 
-        def submit(coro, loaded, failed):
+        def submit(coro, loaded, failed, *, automatic_media=False):
             coro.close()
             failures.append(failed)
 

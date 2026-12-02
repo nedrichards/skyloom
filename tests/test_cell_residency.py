@@ -20,7 +20,7 @@ class CellResidencyTests(unittest.TestCase):
         fixture = ContentFixture()
         callbacks, futures = [], []
 
-        def submit(coro, *handlers):
+        def submit(coro, *handlers, automatic_media=False):
             coro.close()
             callbacks.append(handlers)
             future = Future()
@@ -82,7 +82,7 @@ class CellResidencyTests(unittest.TestCase):
         fixture = ContentFixture()
         callbacks, futures = [], []
 
-        def submit(coro, loaded):
+        def submit(coro, loaded, *, automatic_media=False):
             coro.close()
             callbacks.append(loaded)
             future = Future()
