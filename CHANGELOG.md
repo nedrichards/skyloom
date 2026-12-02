@@ -10,9 +10,10 @@
   post creation begins.
 - Limit automatic viewport media admission so foreground actions can run and
   resume deferred previews when capacity opens.
-- Keep two native feed views for quick switching and restore the saved reading
-  position when revisiting another feed. Skip idle feed and row work during
-  construction and scrolling.
+- Cache up to four recently visited native feed views when system memory allows.
+  Release hidden views under memory pressure and restore their saved reading
+  positions on return. Skip idle feed and row work during construction and
+  scrolling.
 
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 

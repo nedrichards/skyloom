@@ -18,6 +18,7 @@ from .conversation_view import ConversationView
 from .domain import Media, Pager, Post, find_post, reconcile_deleted
 from .errors import POST_UNAVAILABLE, UserError
 from .feed_coordination import FeedCoordination
+from .feed_memory import FeedMemory
 from .feed_state import FeedGap
 from .feed_switcher import FeedSwitcher
 from .interactions import Interactions
@@ -45,8 +46,6 @@ from .widgets import (
     should_load_image,
     status,
 )
-
-MAX_MOUNTED_FEEDS = 2
 
 
 class Window(Adw.ApplicationWindow):
@@ -77,6 +76,7 @@ class Window(Adw.ApplicationWindow):
         self.motion = Feedback(self)
         self.images.auto_download_allowed = lambda: not self.automatic_pause_reason()
         self.feed_id = "following"
+        self.feed_memory = FeedMemory(self)
         self.connect("close-request", self.close_requested)
         self.overlay = Adw.ToastOverlay()
         self.connect("notify::focus-widget", self.sync_update_notices)
@@ -654,6 +654,7 @@ class Window(Adw.ApplicationWindow):
         self.navigation.reveal_content()
 
     def feed_view(self):
+        self.feed_memory.sample()
         feed = self.feed_id
         if feed not in self.feed_views:
             view = FeedView(self)
@@ -684,9 +685,13 @@ class Window(Adw.ApplicationWindow):
                 view.paging.complete(pager.cursor, 0)
         self.feed_views.move_to_end(feed)
         self.feed_stack.set_visible_child_name(feed)
-        if len(self.feed_views) > MAX_MOUNTED_FEEDS:
-            self.retire_feed_view(next(iter(self.feed_views)))
+        self.trim_feed_views(self.feed_memory.limit)
         return self.feed_views[feed]
+
+    def trim_feed_views(self, limit):
+        while len(self.feed_views) > limit:
+            oldest = next(feed for feed in self.feed_views if feed != self.feed_id)
+            self.retire_feed_view(oldest)
 
     def retire_feed_view(self, feed):
         view = self.feed_views.pop(feed, None)
@@ -2204,6 +2209,7 @@ class Window(Adw.ApplicationWindow):
         if self.closing:
             return
         self.closing = True
+        self.feed_memory.close()
         self.restore_serial += 1
         if self.request:
             self.request.cancel()

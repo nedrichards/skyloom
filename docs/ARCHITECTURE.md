@@ -41,7 +41,16 @@ starts recover the exact tail continuation. If a legacy window has no safe real
 boundary, its readable data is preserved until normal feed reconciliation can
 supply one.
 
-Home keeps the two most recently visited native feed views.
+Home normally keeps two recently visited native feed views. The limit rises to
+three with at least 12 GiB total and 2 GiB available, or four with at least
+24 GiB total and 4 GiB available. Below 512 MiB available only the active
+view is kept. A worker samples Linux memory at startup and on feed visits or
+refreshes, at most once every 30 seconds. Missing readings use the two-view
+default.
+GIO memory warnings reduce the limit to two at low pressure or one at medium
+pressure and above. A two-minute cooldown delays growth after a warning or a
+drop in headroom. Extra slots are filled by visiting feeds.
+
 Retiring a view cancels its requests, releases its list factories and disconnects
 the callbacks owned by the retired view and cells. Each saved feed keeps its
 logical pager and reading session, so returning to it restores its bookmark

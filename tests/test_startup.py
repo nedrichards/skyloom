@@ -8,7 +8,7 @@ from gtk_support import DISPLAY, settle
 from startup_fixture import StartupFixture
 
 if DISPLAY:
-    from gi.repository import Adw, Gtk
+    from gi.repository import Adw, Gio, Gtk
 
 
 @unittest.skipUnless(DISPLAY, "GNOME GTK display required")
@@ -670,7 +670,7 @@ class StartupTests(StartupFixture, unittest.TestCase):
         from gc import collect
         from weakref import ref
 
-        from skyloom.window import MAX_MOUNTED_FEEDS
+        from skyloom.feed_memory import DEFAULT_FEED_VIEWS
 
         service = self.app.service
         service.posts = [
@@ -683,7 +683,9 @@ class StartupTests(StartupFixture, unittest.TestCase):
             for i in range(45)
         ]
         self.app.settings.set_boolean("load-images", False)
-        self.open(self.restored_account)
+        with patch("skyloom.feed_memory.feed_view_capacity", return_value=DEFAULT_FEED_VIEWS):
+            self.open(self.restored_account)
+            self.wait(lambda: self.window.feed_memory.request is None)
         self.window.is_active = lambda: True
         self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
         self.wait(lambda: not self.window.startup_pending and not self.window.page_requests)
@@ -694,12 +696,12 @@ class StartupTests(StartupFixture, unittest.TestCase):
         self.assertIsNotNone(bookmark)
         original_ref = ref(original)
         row_refs = tuple(ref(row) for row in original.rows)
-        self.wait(lambda: len(self.window.feed_options) > MAX_MOUNTED_FEEDS)
+        self.wait(lambda: len(self.window.feed_options) > DEFAULT_FEED_VIEWS)
 
-        for index in range(1, MAX_MOUNTED_FEEDS + 1):
+        for index in range(1, DEFAULT_FEED_VIEWS + 1):
             self.window.feed_picker.set_selected(index)
             self.wait(lambda: not self.window.page_requests)
-        self.assertEqual(len(self.window.feed_views), MAX_MOUNTED_FEEDS)
+        self.assertEqual(len(self.window.feed_views), DEFAULT_FEED_VIEWS)
         self.assertNotIn("following", self.window.feed_views)
         self.assertTrue(original.paging.closed)
         self.assertFalse(original.rows)
@@ -720,6 +722,39 @@ class StartupTests(StartupFixture, unittest.TestCase):
         collect()
         self.assertIsNone(original_ref())
         self.assertTrue(all(row() is None for row in row_refs))
+
+    def test_memory_pressure_retires_hidden_feeds_and_allows_later_growth(self):
+        choices = [("following", "Following"), *((f"feed-{i}", f"Feed {i}") for i in range(1, 5))]
+
+        async def feeds():
+            return choices
+
+        self.app.service.feeds = self.app.service.cached_feeds = feeds
+        with patch("skyloom.feed_memory.feed_view_capacity", return_value=4):
+            self.open(self.restored_account)
+            memory = self.window.feed_memory
+            self.wait(lambda: memory.limit == 4 and len(self.window.feed_options) == 5)
+            for index in range(1, 5):
+                self.window.feed_picker.set_selected(index)
+                self.wait(lambda: not self.window.page_requests)
+            self.assertEqual(list(self.window.feed_views), ["feed-1", "feed-2", "feed-3", "feed-4"])
+            active = self.window.feed_view()
+            memory.monitor.emit("low-memory-warning", Gio.MemoryMonitorWarningLevel.LOW)
+            self.assertEqual(memory.limit, 2)
+            self.assertEqual(list(self.window.feed_views), ["feed-3", "feed-4"])
+            memory.monitor.emit("low-memory-warning", Gio.MemoryMonitorWarningLevel.MEDIUM)
+            self.assertEqual(memory.limit, 1)
+            self.assertEqual(list(self.window.feed_views), ["feed-4"])
+            self.assertIs(self.window.feed_view(), active)
+            self.assertTrue(active.get_mapped())
+            self.assertIsNone(memory.request)
+
+            with patch("skyloom.feed_memory.monotonic", return_value=memory.pressure_until + 1):
+                self.window.feed_picker.set_selected(0)
+                self.wait(lambda: memory.limit == 4 and not self.window.page_requests)
+            self.window.feed_picker.set_selected(2)
+            self.wait(lambda: not self.window.page_requests)
+            self.assertEqual(list(self.window.feed_views), ["following", "feed-2"])
 
     def test_profile_pager_request_uses_request_ownership_not_its_loading_presentation(self):
         from dataclasses import replace

@@ -4,6 +4,23 @@ Live-account interoperability and human accessibility/hardware acceptance remain
 open. Default-renderer performance comparisons cover one local Wayland/Vulkan
 setup. See [ROADMAP.md](ROADMAP.md) for distribution and validation follow-up.
 
+## Adaptive feed memory — 1 December 2026
+
+The installed x86_64 Flatpak
+`2cdf3411a1a1e416132f8a5ee87bad33ce99e0cc52996018ae19adee41f61ab7`
+matched the checkout and used the GIO memory portal backend. With about 20 GiB
+available inside the sandbox, a six-feed fixture reached four mounted views
+and held that limit. The sixth visit left 604 bound rows at 268 MiB process RSS.
+This was one run of invented 150-post text feeds on this device.
+
+Focused checks exercised smaller memory tiers, the fallback for unavailable
+readings, and simulated GIO warnings that dropped four mounted views to two
+and then one. The active view stayed mapped. Fixtures also exercised growth
+after the cooldown and restoring an evicted feed's reading position.
+Lint, desktop entry and schema checks passed. Host Flatpak ran all 425 installed
+tests with zero skips after the nested runtime launch hit the instance allocation
+limit. The installed refresh GUI smoke also passed.
+
 ## Review fixes and matched performance — 1 December 2026
 
 Covered retryable sign-out cleanup, notification seen reconciliation, feed-head
