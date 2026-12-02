@@ -10,6 +10,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from . import APP_ID, VERSION
 from .bookmark_view import change_bookmark, open_bookmarks
 from .composer import Composer
+from .confirmed import with_seen_cutoff
 from .content import LabelledContent
 from .conversation import Continuation, Conversation
 from .conversation_view import ConversationView
@@ -1891,6 +1892,7 @@ class Window(Adw.ApplicationWindow):
         page, toolbar, header = self.new_page("Notifications")
         state = {
             "automatic": False,
+            "seen_cutoff": None,
         }
 
         def notice_key(notice):
@@ -1911,10 +1913,14 @@ class Window(Adw.ApplicationWindow):
         view.auto_refresh = lambda: load(automatic=True)
         toolbar.set_content(view)
 
+        def reconcile_seen(notices):
+            return tuple(with_seen_cutoff(n, state["seen_cutoff"]) for n in notices)
+
         def apply(value, reset):
             if not page.get_parent() or view.paging.closed:
                 return
             notices, next_cursor, timestamp = value
+            notices = reconcile_seen(notices)
             place = view.interaction.capture()
             records.merge(notices, next_cursor, reset=reset, anchor=place.key if place else None)
             view.clear_update()
@@ -1930,18 +1936,16 @@ class Window(Adw.ApplicationWindow):
                 if self.read_only or getattr(mark, "online_busy", False):
                     return
                 self.online_control(mark, busy=True)
-                keys = {notice_key(n) for n in records.items}
                 generation = self.generation
 
-                def marked(_):
+                def marked(cutoff):
                     self.online_control(mark, busy=False)
                     if generation != self.generation or not page.get_parent():
                         return
                     # The fixed read marker preserves layout, so keep the user's
                     # current scroll/focus instead of starting a corrective scroll.
-                    records.items = [
-                        replace(n, read=True) if notice_key(n) in keys else n for n in records.items
-                    ]
+                    state["seen_cutoff"] = cutoff
+                    records.items = [with_seen_cutoff(n, cutoff) for n in records.items]
                     view.set_items(records.items, notice_key)
                     self.toast("Notifications marked as seen")
                     self.worker.submit(
@@ -1985,7 +1989,7 @@ class Window(Adw.ApplicationWindow):
                 if reset:
                     policy.finished(time.time(), True)
                 if automatic:
-                    notices = value[0]
+                    notices = reconcile_seen(value[0])
                     known = {notice_key(n) for n in records.items}
                     count = sum(notice_key(n) not in known for n in notices)
                     if list(notices) != records.items[: len(notices)]:

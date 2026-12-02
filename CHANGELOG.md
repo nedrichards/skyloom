@@ -4,6 +4,7 @@
 
 - Retry incomplete sign-out cleanup and keep local writes blocked while it is
   pending. Remove the saved session once local cleanup succeeds.
+- Retain confirmed notification seen state when showing a staged update.
 
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 

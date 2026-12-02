@@ -13,6 +13,58 @@ if DISPLAY:
 
 @unittest.skipUnless(DISPLAY, "GNOME GTK display required")
 class StartupTests(StartupFixture, unittest.TestCase):
+    def test_staged_notifications_apply_the_confirmed_seen_cutoff(self):
+        from dataclasses import replace
+
+        from skyloom.domain import Notice
+        from skyloom.widgets import list_children
+
+        old = Notice(
+            self.account,
+            "like",
+            "at://did:example:notice/old",
+            "",
+            False,
+            "2026-11-08T10:00:00Z",
+        )
+        new = replace(old, uri="at://did:example:notice/new", indexed_at="2026-11-08T12:00:01Z")
+        cutoff = "2026-11-08T12:00:00Z"
+        snapshot = [(old,)]
+
+        async def notifications(_cursor):
+            return snapshot[-1], None, cutoff
+
+        self.app.service.notifications = notifications
+        self.open(self.restored_account)
+        self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
+        self.wait(lambda: not self.window.page_requests)
+        self.window.notifications()
+        page = self.window.nav.get_visible_page()
+        view = next(v for v in self.window.views if v.is_ancestor(page))
+        self.wait(lambda: not self.window.page_requests and view.model.get_n_items() == 1)
+        snapshot.append((new, old))
+        self.assertTrue(view.auto_refresh())
+        self.wait(lambda: view.pending_update is not None)
+
+        def walk(widget):
+            yield widget
+            for child in list_children(widget):
+                yield from walk(child)
+
+        mark = next(
+            widget
+            for widget in walk(page)
+            if isinstance(widget, Gtk.Button)
+            and widget.get_tooltip_text() == "Mark all notifications as seen"
+        )
+        mark.emit("clicked")
+        self.wait(lambda: view.model.get_item(0).post.read)
+        self.assertTrue(view.apply_update())
+        self.assertEqual(
+            [view.model.get_item(i).post.read for i in range(view.model.get_n_items())],
+            [False, True],
+        )
+
     def test_feed_renders_under_title_before_selector_and_metadata(self):
         from threading import Event
 

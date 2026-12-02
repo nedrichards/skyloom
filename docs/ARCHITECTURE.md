@@ -77,7 +77,8 @@ invitation to retry.
 
 Notification reads apply the confirmed seen timestamp only to older records.
 Unread-count requests pass the SDK's explicit `seen_at` cutoff, allowing newer
-notifications to remain unread. No mutation is automatically retried.
+notifications to remain unread. The Notifications view reapplies the confirmed
+cutoff when it displays a staged refresh. No mutation is automatically retried.
 
 ## Storage locations and retention
 

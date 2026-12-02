@@ -13,7 +13,7 @@ from atproto import models
 from atproto_client.exceptions import AtProtocolError
 
 from .bookmark_service import BookmarkService
-from .confirmed import at_or_before
+from .confirmed import at_or_before, with_seen_cutoff
 from .conversation import ThreadPage, thread_from
 from .credentials import KeyringError, SecretStore
 from .domain import (
@@ -582,9 +582,7 @@ class Service(BookmarkService, ProfileService, ThreadService):
             )
             seen = self.confirmed().fields("notification", "seen").get("timestamp")
             if seen:
-                items = tuple(
-                    replace(n, read=True) if at_or_before(n.indexed_at, seen) else n for n in items
-                )
+                items = tuple(with_seen_cutoff(notice, seen) for notice in items)
             return items, result.cursor, self.client.get_current_time_iso()
 
     async def mark_seen(self, timestamp):
@@ -594,6 +592,7 @@ class Service(BookmarkService, ProfileService, ThreadService):
                 timestamp = previous
             await self.client.app.bsky.notification.update_seen({"seenAt": timestamp})
             self.confirmed().remember("notification", "seen", timestamp=timestamp)
+            return timestamp
 
     async def unread(self):
         async with self.authenticated():

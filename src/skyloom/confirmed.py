@@ -79,6 +79,12 @@ def at_or_before(value, cutoff):
         return False
 
 
+def with_seen_cutoff(notice, cutoff):
+    if cutoff and not notice.read and at_or_before(notice.indexed_at, cutoff):
+        return replace(notice, read=True)
+    return notice
+
+
 class ConfirmedState:
     def confirmed(self):
         changes = getattr(self, "_confirmed", None)

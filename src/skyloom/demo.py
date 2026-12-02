@@ -308,6 +308,7 @@ class DemoService(DemoThreadService):
     async def mark_seen(self, timestamp):
         await self.pause()
         self.seen = True
+        return timestamp
 
     async def unread(self):
         return 0 if self.seen else 2
