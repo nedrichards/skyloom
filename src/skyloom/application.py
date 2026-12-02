@@ -106,10 +106,11 @@ class Application(Adw.Application):
             self.window.refresh_monitor.close()
         checkpoints = []
         if self.window:
-            for view in self.window.feed_views.values():
-                reading = view.reading
-                if reading and (snapshot := reading.snapshot()):
-                    checkpoints.append((reading.feed, *snapshot, reading.account))
+            checkpoints.extend(
+                (reading.feed, *snapshot, reading.account)
+                for reading in self.window.feed_reading.values()
+                if (snapshot := reading.snapshot())
+            )
 
         active_feed = (self.window.feed_id, self.service.account) if self.window else None
 

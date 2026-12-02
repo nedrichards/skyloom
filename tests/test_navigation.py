@@ -344,6 +344,7 @@ class NavigationTests(unittest.TestCase):
 
         fixture = SimpleNamespace(
             feed_views={},
+            feed_reading={},
             worker=SimpleNamespace(submit=lambda task, **_: asyncio.run(task)),
             service=SimpleNamespace(account="invented-account", save_active_feed=save),
             toast=lambda _message: None,

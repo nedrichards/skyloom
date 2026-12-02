@@ -1,6 +1,7 @@
 """Application navigation and controllers; all widget work stays on the main thread."""
 
 import time
+from collections import OrderedDict
 from dataclasses import replace
 from functools import partial
 from weakref import WeakSet
@@ -45,13 +46,16 @@ from .widgets import (
     status,
 )
 
+MAX_MOUNTED_FEEDS = 2
+
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Skyloom", default_width=1100, default_height=820)
         self.worker, self.service, self.images = app.worker, app.service, app.images
         self.demo, self.settings = app.demo, app.settings
-        self.views, self.mutations, self.pagers, self.feed_views = [], set(), {}, {}
+        self.views, self.mutations, self.pagers = [], set(), {}
+        self.feed_views, self.feed_reading = OrderedDict(), {}
         self.deleted_posts = set()
         self.content_gates = WeakSet()
         self.online_controls = WeakSet()
@@ -348,13 +352,16 @@ class Window(Adw.ApplicationWindow):
         self.post_positions = None
         for view in self.views:
             view.close()
+        for reading in self.feed_reading.values():
+            reading.close()
         self.interactions.policies.clear()
         self.interactions.undo_action = None
         self.auto_feeds.clear()
         previous = self.stack.get_child_by_name("shell")
         if previous:
             self.stack.remove(previous)
-        self.views, self.pagers, self.feed_views = [], {}, {}
+        self.views, self.pagers = [], {}
+        self.feed_views, self.feed_reading = OrderedDict(), {}
         self.nav = Adw.NavigationView()
         self.nav.connect("popped", self.page_popped)
         self.nav.connect(
@@ -590,6 +597,12 @@ class Window(Adw.ApplicationWindow):
             self.feed_options = options
             self.feed_picker.set_model(Gtk.StringList.new([x[1] for x in options]))
             self.feed_picker.set_selected(selected)
+        available = {feed for feed, _name in options}
+        for feed in self.feed_reading.keys() - available - {self.feed_id}:
+            self.retire_feed_view(feed)
+            self.feed_reading.pop(feed).close()
+            self.pagers.pop(feed, None)
+            self.interactions.policies.pop("feed:" + feed, None)
 
     def load_metadata(self, automatic=False):
         self.feed_metadata_loaded = True
@@ -641,15 +654,20 @@ class Window(Adw.ApplicationWindow):
         self.navigation.reveal_content()
 
     def feed_view(self):
-        if self.feed_id not in self.feed_views:
+        feed = self.feed_id
+        if feed not in self.feed_views:
             view = FeedView(self)
-            self.feed_stack.add_named(view, self.feed_id)
-            self.feed_views[self.feed_id] = view
-            self.pagers[self.feed_id] = Pager()
-            feed = self.feed_id
+            self.feed_stack.add_named(view, feed)
+            self.feed_views[feed] = view
+            pager = self.pagers.setdefault(feed, Pager())
             view.feed = FeedCoordination(self, view, feed)
-            view.reading = ReadingSession(self, view, feed)
-            view.reading.ready = self.demo
+            reading = self.feed_reading.get(feed)
+            if reading is None:
+                reading = self.feed_reading[feed] = ReadingSession(self, view, feed)
+                reading.ready = self.demo
+            else:
+                reading.attach(view)
+            view.reading = reading
             view.check_start = view.feed.autoload_gap
             prefetch = HomeThreadPrefetch(self, view, self.thread_cache)
             view.viewport_changed = prefetch.schedule
@@ -658,8 +676,31 @@ class Window(Adw.ApplicationWindow):
             view.refresh = self.refresh
             view.auto_key = "feed:" + feed
             view.auto_refresh = lambda: self.auto_refresh_feed(feed)
-        self.feed_stack.set_visible_child_name(self.feed_id)
-        return self.feed_views[self.feed_id]
+            if pager.posts:
+                view.feed.startup = False
+                view.set_posts(pager.projected())
+                if reading.latest:
+                    reading.restore(reading.latest[1])
+                view.paging.complete(pager.cursor, 0)
+        self.feed_views.move_to_end(feed)
+        self.feed_stack.set_visible_child_name(feed)
+        if len(self.feed_views) > MAX_MOUNTED_FEEDS:
+            self.retire_feed_view(next(iter(self.feed_views)))
+        return self.feed_views[feed]
+
+    def retire_feed_view(self, feed):
+        view = self.feed_views.pop(feed, None)
+        if view is None:
+            return
+        for key in ("initial:" + feed, "feed:" + feed):
+            request = self.page_requests.pop(key, None)
+            if request:
+                request.cancel()
+        self.auto_feeds.discard(feed)
+        self.interactions.retire_view(view)
+        self.views.remove(view)
+        view.close()
+        self.feed_stack.remove(view)
 
     def load_initial_feed(self):
         feed = self.feed_id
@@ -2126,6 +2167,8 @@ class Window(Adw.ApplicationWindow):
         self.images.use_account(None)
         for view in self.views:
             view.close()
+        for reading in self.feed_reading.values():
+            reading.close()
         self.interactions.policies.clear()
         self.interactions.undo_action = None
         self.auto_feeds.clear()
@@ -2145,15 +2188,15 @@ class Window(Adw.ApplicationWindow):
             self.stack.remove(shell)
         self.split.set_sidebar(None)
         self.navigation.set_content(None)
-        self.views, self.pagers, self.feed_views = [], {}, {}
+        self.views, self.pagers = [], {}
+        self.feed_views, self.feed_reading = OrderedDict(), {}
 
     def close_requested(self, *_args):
         if self.composer:
             self.composer.close()
             return True
-        for view in self.feed_views.values():
-            if view.reading:
-                view.reading.flush()
+        for reading in self.feed_reading.values():
+            reading.flush()
         self.cancel_startup()
         return False
 

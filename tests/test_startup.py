@@ -665,6 +665,62 @@ class StartupTests(StartupFixture, unittest.TestCase):
         self.assertEqual(restored.bookmark.uri, bookmark.uri)
         self.assertAlmostEqual(restored.bookmark.offset, bookmark.offset, delta=3)
 
+    def test_evicted_feed_restores_its_reading_position_and_live_model(self):
+        from dataclasses import replace
+        from gc import collect
+        from weakref import ref
+
+        from skyloom.window import MAX_MOUNTED_FEEDS
+
+        service = self.app.service
+        service.posts = [
+            replace(
+                service.posts[0],
+                uri=f"at://did:example:eviction/post/{i}",
+                images=(),
+                external=None,
+            )
+            for i in range(45)
+        ]
+        self.app.settings.set_boolean("load-images", False)
+        self.open(self.restored_account)
+        self.window.is_active = lambda: True
+        self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
+        self.wait(lambda: not self.window.startup_pending and not self.window.page_requests)
+        original = self.window.feed_views["following"]
+        original.focus_post(service.posts[18].uri)
+        self.assertTrue(settle(self.window, ready=lambda: original.position_tick is None))
+        bookmark = original.reading.capture()
+        self.assertIsNotNone(bookmark)
+        original_ref = ref(original)
+        row_refs = tuple(ref(row) for row in original.rows)
+        self.wait(lambda: len(self.window.feed_options) > MAX_MOUNTED_FEEDS)
+
+        for index in range(1, MAX_MOUNTED_FEEDS + 1):
+            self.window.feed_picker.set_selected(index)
+            self.wait(lambda: not self.window.page_requests)
+        self.assertEqual(len(self.window.feed_views), MAX_MOUNTED_FEEDS)
+        self.assertNotIn("following", self.window.feed_views)
+        self.assertTrue(original.paging.closed)
+        self.assertFalse(original.rows)
+        self.assertIsNone(original.reading.view)
+
+        self.window.update_post(replace(service.posts[18], likes=67))
+        self.window.feed_picker.set_selected(0)
+        restored = self.window.feed_views["following"]
+        self.assertIsNot(restored, original)
+        self.assertIs(restored.reading, original.reading)
+        self.assertTrue(settle(self.window, ready=lambda: restored.position_tick is None))
+        place = restored.reading.capture()
+        self.assertEqual(place.uri, bookmark.uri)
+        self.assertAlmostEqual(place.offset, bookmark.offset, delta=3)
+        self.assertEqual(place.selected, bookmark.selected)
+        self.assertEqual(restored.model.get_item(18).post.likes, 67)
+        original = None
+        collect()
+        self.assertIsNone(original_ref())
+        self.assertTrue(all(row() is None for row in row_refs))
+
     def test_profile_pager_request_uses_request_ownership_not_its_loading_presentation(self):
         from dataclasses import replace
 

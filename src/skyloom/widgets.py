@@ -19,6 +19,7 @@ from .list_interaction import ListInteraction
 from .motion import allowed as motion_allowed
 from .pagination import AutoPager
 from .richtext import markup
+from .signals import SignalConnections
 from .thread_context import ThreadContext
 from .worker import MEDIA_DEFERRED
 
@@ -117,8 +118,11 @@ def box(vertical=True, spacing=12, margin=0):
         orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
         spacing=spacing,
     )
-    for edge in ("top", "bottom", "start", "end"):
-        getattr(widget, "set_margin_" + edge)(margin)
+    if margin:
+        widget.set_margin_top(margin)
+        widget.set_margin_bottom(margin)
+        widget.set_margin_start(margin)
+        widget.set_margin_end(margin)
     return widget
 
 
@@ -129,7 +133,7 @@ def label(text="", css=None, **kwargs):
     return w
 
 
-def button(icon, tooltip, callback, text=None, *, count=None):
+def button(icon, tooltip, callback, text=None, *, count=None, signals=None):
     if count is None:
         w = Gtk.Button(label=text) if text is not None else Gtk.Button(icon_name=icon)
     else:
@@ -145,7 +149,10 @@ def button(icon, tooltip, callback, text=None, *, count=None):
     w.set_tooltip_text(tooltip)
     w.focus_key = ("button", icon or tooltip)
     w.update_property([Gtk.AccessibleProperty.LABEL], [tooltip])
-    w.connect("clicked", lambda _b: callback())
+    if signals is None:
+        w.connect("clicked", lambda _b: callback())
+    else:
+        signals.connect(w, "clicked", lambda _b: callback())
     return w
 
 
@@ -338,11 +345,14 @@ class AuthorRow(Gtk.ListBox):
     def __init__(self, author, window):
         super().__init__(selection_mode=Gtk.SelectionMode.NONE)
         self.window, self.author = window, author
+        self.signals = SignalConnections()
         self.row = Adw.ActionRow(use_markup=False, activatable=True, margin_start=16, margin_end=16)
         self.portrait = avatar(author, window)
         self.row.add_prefix(self.portrait)
-        self.row.connect(
-            "activated", lambda _row: window.profile(self.author.did) if self.author else None
+        self.signals.connect(
+            self.row,
+            "activated",
+            lambda _row: window.profile(self.author.did) if self.author else None,
         )
         self.append(self.row)
         self.bind_author(author)
@@ -360,6 +370,10 @@ class AuthorRow(Gtk.ListBox):
         # Rebinding even the same identity must restore its avatar request.
         self.author = None
 
+    def retire(self):
+        self.cancel()
+        self.signals.disconnect()
+
 
 class FeedGapRow(Gtk.Box):
     """Busy/error changes retain the gap control rather than replacing its row."""
@@ -373,12 +387,14 @@ class FeedGapRow(Gtk.Box):
             margin_top=18,
             margin_bottom=18,
         )
+        self.signals = SignalConnections()
         self.message = label("", "dim-label")
         self.control = button(
             "view-refresh-symbolic",
             "Load posts in between",
             lambda: view.window.load_feed_gap(view, self.gap.before),
             text="Load posts in between",
+            signals=self.signals,
         )
         self.append(self.message)
         self.append(self.control)
@@ -390,6 +406,9 @@ class FeedGapRow(Gtk.Box):
         self.control.set_label("Loading…" if gap.busy else "Load posts in between")
         self.control.set_visible(bool(gap.cursor))
         self.control.set_sensitive(not gap.busy)
+
+    def retire(self):
+        self.signals.disconnect()
 
 
 class NoticeRow(Gtk.ListBox):
@@ -406,6 +425,7 @@ class NoticeRow(Gtk.ListBox):
             margin_end=16,
         )
         self.window = window
+        self.signals = SignalConnections()
         self.portrait = avatar(notice.author, window)
         self.row.add_prefix(self.portrait)
         self.marker = Gtk.Image(icon_name="mail-unread-symbolic", pixel_size=16)
@@ -414,7 +434,8 @@ class NoticeRow(Gtk.ListBox):
         self.marker.update_state([Gtk.AccessibleState.HIDDEN], [True])
         self.row.add_suffix(self.marker)
         self.row.set_subtitle(notice.reason.replace("-", " "))
-        self.row.connect(
+        self.signals.connect(
+            self.row,
             "activated",
             lambda _: (
                 None
@@ -441,6 +462,10 @@ class NoticeRow(Gtk.ListBox):
         if motion is not None:
             motion.finish(self.marker)
         self.notice = None
+
+    def retire(self):
+        self.cancel()
+        self.signals.disconnect()
 
     def update_notice(self, notice):
         self.notice = notice
@@ -592,7 +617,8 @@ class FeedView(Gtk.Box):
         self.media_bindings = set()
         self.media_deferred = False
         self.update_notice = UpdateNotice(self)
-        self.connect("unmap", self.update_notice.unmap)
+        self.signals = SignalConnections()
+        self.signals.connect(self, "unmap", self.update_notice.unmap)
         self.post_updated = lambda _post: None
         self.footers = WeakSet()
         self.paging = AutoPager(lambda: self.load_more(), self.paging_changed)
@@ -607,14 +633,15 @@ class FeedView(Gtk.Box):
         self.animate_arrivals = False
         motion = Gtk.Settings.get_default()
         for name in ("gtk-enable-animations", "gtk-interface-reduced-motion"):
-            signal = motion.connect("notify::" + name, self.motion_changed)
-            self.cleanups.append(lambda signal=signal: motion.disconnect(signal))
-        self.connect("unmap", lambda *_: (self.cancel_arrivals(), self.release_media()))
+            self.signals.connect(motion, "notify::" + name, self.motion_changed)
+        self.signals.connect(
+            self, "unmap", lambda *_: (self.cancel_arrivals(), self.release_media())
+        )
         scroll_input = Gtk.EventControllerScroll(
             flags=Gtk.EventControllerScrollFlags.BOTH_AXES,
             propagation_phase=Gtk.PropagationPhase.CAPTURE,
         )
-        scroll_input.connect("scroll", self.scroll_event)
+        self.signals.connect(scroll_input, "scroll", self.scroll_event)
         self.scroll_input = scroll_input
         self.content_header = None
         self.fill_header = False
@@ -636,19 +663,21 @@ class FeedView(Gtk.Box):
         self.store.set_autoselect(False)
         self.store.set_can_unselect(True)
         self.store.set_selected(Gtk.INVALID_LIST_POSITION)
-        self.store.connect(
-            "notify::selected", lambda *_: getattr(self.window, "view_changed", lambda: None)()
+        self.signals.connect(
+            self.store,
+            "notify::selected",
+            lambda *_: getattr(self.window, "view_changed", lambda: None)(),
         )
         factory = Gtk.SignalListItemFactory()
-        factory.connect("setup", self.setup)
-        factory.connect("bind", self.bind)
-        factory.connect("unbind", self.unbind)
-        factory.connect("teardown", self.teardown)
+        self.signals.connect(factory, "setup", self.setup)
+        self.signals.connect(factory, "bind", self.bind)
+        self.signals.connect(factory, "unbind", self.unbind)
+        self.signals.connect(factory, "teardown", self.teardown)
         self.list = Gtk.ListView(
             model=self.store, factory=factory, single_click_activate=False, show_separators=True
         )
         self.list.add_css_class("content-list")
-        self.list.connect("activate", self.activate_item)
+        self.signals.connect(self.list, "activate", self.activate_item)
         self.scroll = Gtk.ScrolledWindow(
             vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.list
         )
@@ -656,12 +685,12 @@ class FeedView(Gtk.Box):
         touch_input = Gtk.GestureClick(
             touch_only=True, propagation_phase=Gtk.PropagationPhase.CAPTURE
         )
-        touch_input.connect("pressed", lambda *_: self.scroll_event())
+        self.signals.connect(touch_input, "pressed", lambda *_: self.scroll_event())
         for signal in ("update", "cancel", "released"):
-            touch_input.connect(signal, self.touch_activity)
+            self.signals.connect(touch_input, signal, self.touch_activity)
         self.scroll.add_controller(touch_input)
         key_input = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        key_input.connect("key-pressed", lambda *_: (self.user_input(), False)[1])
+        self.signals.connect(key_input, "key-pressed", lambda *_: (self.user_input(), False)[1])
         self.scroll.add_controller(key_input)
         self.top_peek = TopPeek(self.scroll, window)
         overlay = Gtk.Overlay(child=self.top_peek, vexpand=True)
@@ -676,18 +705,21 @@ class FeedView(Gtk.Box):
         overlay.add_overlay(self.pull_hint)
         self.append(overlay)
         self.interaction = ListInteraction(self)
-        self.model.connect(
-            "items-changed", lambda *_: getattr(self.window, "view_changed", lambda: None)()
+        self.signals.connect(
+            self.model,
+            "items-changed",
+            lambda *_: getattr(self.window, "view_changed", lambda: None)(),
         )
         adjustment = self.scroll.get_vadjustment()
-        adjustment.connect("value-changed", self.scrolled)
-        notice_signal = adjustment.connect("value-changed", self.update_notice.reached_top)
-        self.cleanups.append(lambda: adjustment.disconnect(notice_signal))
-        adjustment.connect("changed", lambda *_: self.queue_check())
-        adjustment.connect("changed", self.fit_header)
-        self.connect("map", lambda *_: self.queue_check())
-        self.connect("map", lambda *_: self.update_notice.schedule())
-        self.connect("map", lambda *_: getattr(self.window, "view_changed", lambda: None)())
+        self.signals.connect(adjustment, "value-changed", self.scrolled)
+        self.signals.connect(adjustment, "value-changed", self.update_notice.reached_top)
+        self.signals.connect(adjustment, "changed", lambda *_: self.queue_check())
+        self.signals.connect(adjustment, "changed", self.fit_header)
+        self.signals.connect(self, "map", lambda *_: self.queue_check())
+        self.signals.connect(self, "map", lambda *_: self.update_notice.schedule())
+        self.signals.connect(
+            self, "map", lambda *_: getattr(self.window, "view_changed", lambda: None)()
+        )
         self.window.views.append(self)
         if hasattr(window, "connect"):
 
@@ -699,8 +731,7 @@ class FeedView(Gtk.Box):
                     self.top_peek.reset()
                     self.update_notice.unmap()
 
-            signal = window.connect("notify::is-active", active_changed)
-            self.cleanups.append(lambda: window.disconnect(signal))
+            self.signals.connect(window, "notify::is-active", active_changed)
 
     def set_header(self, widget):
         """Put introductory content in the virtual list's first native section header."""
@@ -731,8 +762,8 @@ class FeedView(Gtk.Box):
                 detach(header)
                 self.header_binding = None
 
-        factory.connect("bind", bind)
-        factory.connect("unbind", unbind)
+        self.signals.connect(factory, "bind", bind)
+        self.signals.connect(factory, "unbind", unbind)
         self.list.set_header_factory(factory)
         self.fit_header()
 
@@ -799,7 +830,9 @@ class FeedView(Gtk.Box):
 
     def teardown(self, _factory, item):
         for row in (getattr(item, "_post_row", None), getattr(item, "_record_row", None)):
-            if row is not None:
+            if hasattr(row, "retire"):
+                row.retire()
+            elif row is not None:
                 row.cancel()
         item._post_row = item._record_row = None
         item.set_child(None)
@@ -872,9 +905,12 @@ class FeedView(Gtk.Box):
         row = getattr(item, "_row", None)
         for request in tuple(getattr(row, "_media_requests", ())):
             request.cancel()
-        if row and hasattr(row, "cancel"):
-            row.cancel()
         if row:
+            retained = (getattr(item, "_post_row", None), getattr(item, "_record_row", None))
+            if hasattr(row, "retire") and all(row is not cell for cell in retained):
+                row.retire()
+            elif hasattr(row, "cancel"):
+                row.cancel()
             self.rows.discard(row)
         item._row = None
         item.get_child().set_child(None)
@@ -1323,6 +1359,11 @@ class FeedView(Gtk.Box):
         if self.check_pending:
             self.remove_tick_callback(self.check_tick)
             self.check_pending = False
+        # Let GTK emit unbind and teardown before disconnecting the factory.
+        self.list.set_header_factory(None)
+        self.list.set_model(None)
+        self.list.set_factory(None)
+        self.signals.disconnect()
 
     def focus_post(self, uri):
         position = next(
@@ -1376,6 +1417,7 @@ class PostRow(Gtk.Box):
     def __init__(self, post, window, compact=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.window, self.compact = window, compact
+        self.signals = SignalConnections()
         self.post = None
         self.pending = []
         self._media_requests = []
@@ -1401,16 +1443,16 @@ class PostRow(Gtk.Box):
         cancel_click = Gtk.GestureClick(
             button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE
         )
-        cancel_click.connect("pressed", self.cancel_text_open)
+        self.signals.connect(cancel_click, "pressed", self.cancel_text_open)
         self.add_controller(cancel_click)
         if compact:
             self.set_focusable(True)
             self.add_css_class("quoted-post")
             keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", self.quoted_key)
+            self.signals.connect(keys, "key-pressed", self.quoted_key)
             self.add_controller(keys)
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        click.connect("released", self.quoted_clicked)
+        self.signals.connect(click, "released", self.quoted_clicked)
         self.add_controller(click)
         self.context_label = label("", "dim-label")
         self.context_label.add_css_class("caption")
@@ -1431,14 +1473,18 @@ class PostRow(Gtk.Box):
         self.author_button.add_css_class("flat")
         self.author_button.add_css_class("post-author")
         self.author_button.set_tooltip_text("View profile")
-        self.author_button.connect(
-            "clicked", lambda _: self.window.profile(self.post.author.did) if self.alive else None
+        self.signals.connect(
+            self.author_button,
+            "clicked",
+            lambda _: self.window.profile(self.post.author.did) if self.alive else None,
         )
         self.heading.append(self.author_button)
         self.timestamp = label("", "dim-label", wrap=False)
         self.timestamp.add_css_class("caption")
         self.heading.append(self.timestamp)
-        self.connect("map", lambda *_: self.refresh_timestamp() if self.alive else None)
+        self.signals.connect(
+            self, "map", lambda *_: self.refresh_timestamp() if self.alive else None
+        )
         self.position_pill = label("", "conversation-position", wrap=False)
         self.position_pill.add_css_class("caption")
         self.position_pill.set_valign(Gtk.Align.CENTER)
@@ -1727,13 +1773,13 @@ class PostRow(Gtk.Box):
         click = Gtk.GestureClick(
             button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE
         )
-        click.connect("pressed", self.text_pressed)
-        click.connect("released", self.text_clicked)
+        self.signals.connect(click, "pressed", self.text_pressed)
+        self.signals.connect(click, "released", self.text_clicked)
         text.add_controller(click)
         for selection_click in selection_clicks:
             selection_click.group(click)
         motion = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        motion.connect("motion", self.text_motion)
+        self.signals.connect(motion, "motion", self.text_motion)
         text.add_controller(motion)
         self.content.append(text)
         self.text = text
@@ -1858,6 +1904,7 @@ class PostRow(Gtk.Box):
             f"Reply · {post.replies} replies",
             lambda: window.compose(reply=self.post),
             count=post.replies,
+            signals=self.signals,
         )
         actions.append(reply)
         actions.append(
@@ -1866,6 +1913,7 @@ class PostRow(Gtk.Box):
                 f"{'Undo repost' if post.repost_uri else 'Repost'} · {post.reposts} reposts",
                 lambda: window.mutate(self.post, "repost"),
                 count=post.reposts,
+                signals=self.signals,
             )
         )
         actions.append(
@@ -1874,6 +1922,7 @@ class PostRow(Gtk.Box):
                 f"{'Unlike' if post.like_uri else 'Like'} · {post.likes} likes",
                 lambda: window.mutate(self.post, "like"),
                 count=post.likes,
+                signals=self.signals,
             )
         )
         self.action_buttons = list(list_children(actions))
@@ -1951,11 +2000,14 @@ class PostRow(Gtk.Box):
             group.viewer = Gtk.Button(child=group.preview)
             group.viewer.add_css_class("flat")
             group.media = None
-            group.viewer.connect(
+            self.signals.connect(
+                group.viewer,
                 "clicked",
                 lambda _: self.open_image(group, index),
             )
-            group.pic.connect("unrealize", lambda *_: self.window.images.unbind(group.pic))
+            self.signals.connect(
+                group.pic, "unrealize", lambda *_: self.window.images.unbind(group.pic)
+            )
             group.alt = None
             group.placeholder = None
             group.append(group.viewer)
@@ -2102,7 +2154,19 @@ class PostRow(Gtk.Box):
                     and (not post.reply_disabled if not index else not self.window.read_only)
                 )
 
+    def retire(self):
+        self.cancel()
+        if self.quote_cell is not None:
+            self.quote_cell.retire()
+        if self.parent_peek is not None:
+            self.parent_peek.set_create_popup_func(None)
+        if hasattr(self, "menu"):
+            self.menu.set_create_popup_func(None)
+        self.signals.disconnect()
+
     def cancel(self):
+        if not self.alive:
+            return
         self.binding_serial += 1
         self.alive = False
         getattr(self.window, "timestamp_rows", set()).discard(self)

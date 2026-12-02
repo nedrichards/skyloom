@@ -21,6 +21,13 @@ Use `--help` for startup, scrolling, interactions, idle, reduced-motion and
 plain-list control workloads. Run `--profile` separately: cProfile overhead
 invalidates frame comparisons.
 
+For a local before/after comparison, alternate baseline and candidate runs on the
+same display. Keep the per-run setup time, maximum paint span during feed
+creation, scrolling p95, presentation samples and distance travelled. For feed
+retention, visit several distinct full feeds and record mounted views, bound rows
+and process RSS after each switch. Measure a revisit as well, since rebuilding an
+evicted view can take longer than switching to a mounted one.
+
 Use `--mixed-media --scroll-only` for alternating portrait, square and landscape
 photos/video thumbnails. These are invented records backed by local fixture
 pixels; no stream plays and no external thumbnail request is made. Reports record
@@ -59,6 +66,7 @@ pages need not present continuously; a gap between presentations is not evidence
 of a main-thread stall. Paint spans do not measure GPU completion. CPU/context
 switches do not measure battery energy, and estimated decoded pixels are not RSS.
 
-A fresh matched baseline is still needed for overall scrolling claims. Dense
-cold views and long conversations remain priorities in [ROADMAP.md](ROADMAP.md).
-Validate physical momentum under the normal renderer as well as scripted input.
+Current local comparisons are recorded in [DELIVERY_REPORT.md](DELIVERY_REPORT.md).
+Dense cold views and long conversations remain priorities in
+[ROADMAP.md](ROADMAP.md). Validate physical momentum under the normal renderer
+and repeat comparisons on additional hardware and media workloads.

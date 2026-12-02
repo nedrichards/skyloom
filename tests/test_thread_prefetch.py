@@ -308,6 +308,27 @@ class HomeThreadPrefetchTests(unittest.TestCase):
         self.assertIsNone(self.prefetch.future)
         self.assertEqual(self.prefetch.timer, 41)
 
+    def test_scroll_debounce_rechecks_at_the_latest_viewport_deadline(self):
+        self.prefetch.schedule = HomeThreadPrefetch.schedule.__get__(self.prefetch)
+        with (
+            patch("skyloom.thread_prefetch.GLib.get_monotonic_time", return_value=0) as clock,
+            patch("skyloom.thread_prefetch.GLib.timeout_add", side_effect=[41, 42]) as timeout,
+            patch.object(self.prefetch, "run", return_value=False) as run,
+            patch.object(self.prefetch, "eligible", return_value=True) as eligible,
+        ):
+            self.prefetch.schedule()
+            clock.return_value = 300_000
+            self.prefetch.schedule()
+            eligible.assert_called_once()
+            timeout.assert_called_once_with(350, self.prefetch.viewport_settled)
+            clock.return_value = 350_000
+            self.assertFalse(self.prefetch.viewport_settled())
+            timeout.assert_called_with(300, self.prefetch.viewport_settled)
+            run.assert_not_called()
+            clock.return_value = 650_000
+            self.assertFalse(self.prefetch.viewport_settled())
+            run.assert_called_once()
+
     def test_unmap_cancels_only_its_own_request_and_failure_is_not_retried(self):
         future = Mock()
         with patch("skyloom.thread_prefetch.submit", return_value=future) as submit:

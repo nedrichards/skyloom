@@ -42,12 +42,12 @@ class TopPeek(Adw.Bin):
             )
         if hasattr(window, "connect"):
             self.signals.append((window, window.connect("notify::is-active", self.motion_changed)))
-        self.connect("unmap", self.reset)
+        self.signals.append((self, self.connect("unmap", self.reset)))
         self.scroll_input = Gtk.EventControllerScroll(
             flags=Gtk.EventControllerScrollFlags.VERTICAL,
             propagation_phase=Gtk.PropagationPhase.CAPTURE,
         )
-        self.scroll_input.connect("scroll", self.scrolled)
+        self.signals.append((self.scroll_input, self.scroll_input.connect("scroll", self.scrolled)))
         scroller.add_controller(self.scroll_input)
 
     def do_snapshot(self, snapshot):
@@ -99,10 +99,11 @@ class TopPeek(Adw.Bin):
         if self.queued is not None:
             GLib.source_remove(self.queued)
             self.queued = None
-        if self.animation is not None:
+        if self.animation is not None and self.animation.get_state() != Adw.AnimationState.IDLE:
             self.animation.reset()
-        self.offset = 0.0
-        self.queue_draw()
+        if self.offset:
+            self.offset = 0.0
+            self.queue_draw()
 
     def close(self):
         if self.closed:

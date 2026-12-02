@@ -13,16 +13,16 @@ class ListInteraction:
         pointer = Gtk.GestureClick(
             button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE
         )
-        pointer.connect("pressed", self.pointer_pressed)
+        view.signals.connect(pointer, "pressed", self.pointer_pressed)
         view.list.add_controller(pointer)
         background = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        background.connect("released", self.background_clicked)
+        view.signals.connect(background, "released", self.background_clicked)
         view.list.add_controller(background)
         drag = Gtk.GestureDrag(touch_only=True, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        drag.connect("drag-begin", self.pull_begin)
-        drag.connect("drag-update", self.pull_update)
-        drag.connect("drag-end", self.pull_end)
-        drag.connect("cancel", self.pull_cancel)
+        view.signals.connect(drag, "drag-begin", self.pull_begin)
+        view.signals.connect(drag, "drag-update", self.pull_update)
+        view.signals.connect(drag, "drag-end", self.pull_end)
+        view.signals.connect(drag, "cancel", self.pull_cancel)
         view.scroll.add_controller(drag)
         self.drag = drag
 

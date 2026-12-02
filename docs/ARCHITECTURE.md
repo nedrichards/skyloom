@@ -41,6 +41,12 @@ starts recover the exact tail continuation. If a legacy window has no safe real
 boundary, its readable data is preserved until normal feed reconciliation can
 supply one.
 
+Home keeps the two most recently visited native feed views.
+Retiring a view cancels its requests, releases its list factories and disconnects
+the callbacks owned by the retired view and cells. Each saved feed keeps its
+logical pager and reading session, so returning to it restores its bookmark
+even if its SQLite checkpoint is still in flight.
+
 On startup, a saved position below the feed head restores behind the opaque
 loading screen. The list stays mapped for virtualized layout and adjustment
 correction. Once the position settles and a frame can paint underneath, the

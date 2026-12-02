@@ -5,6 +5,7 @@ from collections import OrderedDict
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from .domain import safe_https_url
+from .signals import SignalConnections
 from .video_stream import VideoStream
 
 
@@ -169,6 +170,7 @@ class InlineVideo(Playback, Gtk.Box):
 
     def __init__(self, window, source, preview, badge=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.signals = SignalConnections()
         self.window = window
         self.source = source
         self.account = window.service.account
@@ -189,17 +191,21 @@ class InlineVideo(Playback, Gtk.Box):
         self.play = Gtk.Button(child=preview)
         self.play.add_css_class("flat")
         self.play.add_css_class("video-preview")
-        self.play.connect("clicked", lambda *_: self.start())
+        self.signals.connect(self.play, "clicked", lambda *_: self.start())
         self.append(self.play)
         self.video = None
         self.message = Gtk.Label(wrap=True, visible=False)
         self.retry = Gtk.Button(label="Try again", halign=Gtk.Align.CENTER, visible=False)
-        self.retry.connect("clicked", lambda *_: self.start())
+        self.signals.connect(self.retry, "clicked", lambda *_: self.start())
         self.append(self.message)
         self.append(self.retry)
         self.update_poster()
-        self.connect("map", lambda *_: self.update_poster())
-        self.connect("unmap", lambda *_: self.close())
+        self.signals.connect(self, "map", lambda *_: self.update_poster())
+        self.signals.connect(self, "unmap", lambda *_: self.close())
+
+    def finished(self, *_args):
+        super().finished()
+        self.signals.disconnect()
 
     def set_thumbnail_state(self, state):
         self.thumbnail_state = state

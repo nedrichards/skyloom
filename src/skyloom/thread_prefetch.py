@@ -150,13 +150,15 @@ class HomeThreadPrefetch:
     def __init__(self, window, view, cache):
         self.window, self.view, self.cache = window, view, cache
         self.timer = None
+        self.viewport_deadline = 0
         self.future = None
         self.allowed = None
         self.waiting = False
         self.key = "thread-prefetch"
-        view.connect("unmap", self.cancel)
+        unmap = view.connect("unmap", self.cancel)
+        view.cleanups.append(lambda: view.disconnect(unmap))
         view.cleanups.append(self.cancel)
-        signal = window.connect("notify::is-active", lambda *_: self.schedule())
+        signal = window.connect("notify::is-active", lambda *_: self.reconsider())
         view.cleanups.append(lambda: window.disconnect(signal))
 
     def eligible(self):
@@ -192,16 +194,22 @@ class HomeThreadPrefetch:
         return bool(self.window.page_requests or getattr(self.window, "mutations", ()))
 
     def schedule(self):
+        self.viewport_deadline = GLib.get_monotonic_time() + 350_000
+        if self.timer is not None or self.future is not None:
+            return
         self.allowed = self.eligible()
         if not self.allowed:
             self.cancel()
             return
-        if self.timer is not None:
-            GLib.source_remove(self.timer)
-            self.timer = None
-        if self.future is None:
-            self.waiting = False
-            self.timer = GLib.timeout_add(350, self.run)
+        self.waiting = False
+        self.timer = GLib.timeout_add(350, self.viewport_settled)
+
+    def viewport_settled(self):
+        remaining = self.viewport_deadline - GLib.get_monotonic_time()
+        if remaining > 0:
+            self.timer = GLib.timeout_add((remaining + 999) // 1000, self.viewport_settled)
+            return False
+        return self.run()
 
     def cancel(self, *_args):
         if self.timer is not None:

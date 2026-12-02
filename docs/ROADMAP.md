@@ -26,10 +26,10 @@
 - Resolve visual disturbance when replies or ancestors arrive during momentum
   scrolling in long conversations. Reproduce with physical input and trace the
   normal renderer; do not attribute ghosting to a renderer without evidence.
-- Measure cold native-list construction, viewport geometry scans, reading
-  checkpoints during sustained scrolling, item-specific widgets and notification
-  completion work. Obtain matched, adequately sampled baselines before claiming
-  overall performance gains. Include photo-heavy feeds and additional hardware.
+- Profile cold native-list construction, viewport media geometry, reading
+  checkpoints during sustained scrolling, and notification completion work.
+  Repeat matched measurements with distinct-photo decoding and additional
+  hardware before generalising the local results.
 - Investigate Wayland frame-wait timeouts, unreliable Xwayland input injection,
   narrow-width reflow delays and the AdwGizmo snapshot-allocation warning during
   rapid resize reversal.

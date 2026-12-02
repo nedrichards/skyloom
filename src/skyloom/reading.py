@@ -11,7 +11,7 @@ from .list_state import ListPlace
 
 class ReadingSession:
     def __init__(self, window, view, feed):
-        self.window, self.view, self.feed = window, view, feed
+        self.window, self.feed = window, feed
         self.account = window.service.account
         self.ready = False
         self.timer = self.future = self.latest = None
@@ -19,17 +19,26 @@ class ReadingSession:
         self.submitted = None
         self.warned = False
         self.closed = False
+        self.attach(view)
+
+    def attach(self, view):
+        self.view = view
         adjustment = view.scroll.get_vadjustment()
         signal = adjustment.connect("value-changed", lambda *_: self.changed())
         view.cleanups.append(lambda signal=signal: adjustment.disconnect(signal))
         signal = view.store.connect("notify::selected", lambda *_: self.changed())
         view.cleanups.append(lambda signal=signal: view.store.disconnect(signal))
-        view.cleanups.append(self.close)
-        view.connect("unmap", lambda *_: self.flush())
+        signal = view.connect("unmap", lambda *_: self.flush())
+        view.cleanups.append(lambda signal=signal: view.disconnect(signal))
+        view.cleanups.append(self.detach)
+
+    def detach(self):
+        self.flush()
+        self.view = None
 
     def capture(self):
         pager = self.window.pagers.get(self.feed)
-        if not pager or not pager.posts:
+        if self.view is None or not pager or not pager.posts:
             return None
         rows = [
             (y, row)
@@ -67,7 +76,7 @@ class ReadingSession:
         pager = self.window.pagers.get(self.feed)
         if not pager or not pager.posts:
             return self.latest
-        bookmark = self.capture() if self.view.position_tick is None else None
+        bookmark = self.capture() if self.view and self.view.position_tick is None else None
         if bookmark is None and self.latest:
             bookmark = self.latest[1]
         self.latest = (

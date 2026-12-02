@@ -1,8 +1,84 @@
 # Validation status
 
 Live-account interoperability and human accessibility/hardware acceptance remain
-open; see [ROADMAP.md](ROADMAP.md). Default-renderer scrolling has no accepted
-matched performance baseline. Distribution follow-up is tracked in the roadmap.
+open. Default-renderer performance comparisons cover one local Wayland/Vulkan
+setup. See [ROADMAP.md](ROADMAP.md) for distribution and validation follow-up.
+
+## Review fixes and matched performance — 1 December 2026
+
+Covered retryable sign-out cleanup, notification seen reconciliation, feed-head
+failure recovery, video publishing cancellation, bounded automatic media and
+retirement of inactive feed views. Native regressions use invented data and
+check boundary conditions including a failed cleanup retry, a notification newer
+than the confirmed cutoff, cancellation immediately before post creation, and
+restoration of a retired feed's selected post and viewport offset.
+
+The offline x86_64 Flatpak was exported from the checkout and installed from
+`skyloom-origin` as
+`b53f7d017b97bb966482ba029bf3d4eeb32db01edfbe7060101828dc5b51c290`.
+Installed Python modules matched the checkout. Lint, desktop entry and schema
+validation passed. The nested Flatpak launch could not allocate an instance ID,
+so the native gate ran through host Flatpak. The installed rerun passed all 423
+tests with zero skips, and the installed build passed the full invented-data
+GUI smoke. The first installed suite run recorded an extra activation in the
+scrolling-intro keyboard case. That case passed three focused runs against
+each version and the full rerun with its original assertion.
+
+Compared the installed candidate with the prior installed application's copied
+Python modules and matching resources inside the same GNOME 51 Flatpak.
+Three complete baseline and candidate pairs were interleaved at each width on
+the same 60 Hz Wayland/Vulkan display. Two narrow pairs were replaced after a
+run failed to travel the expected distance or report warm presentation samples.
+The scripts mounted 150 invented mixed-media posts and travelled about 71,500
+logical pixels over two six-second passes. There were zero row rebinds during
+scrolling. The table uses medians of the per-run metrics.
+
+| Width | Feed creation action | Maximum creation paint span | Cold scroll p95 paint | Warm scroll p95 paint |
+| --- | ---: | ---: | ---: | ---: |
+| 480 px | 372.7 → 375.2 ms | 182.9 → 182.4 ms | 8.8 → 6.6 ms | 7.3 → 4.4 ms |
+| 1100 px | 468.1 → 449.7 ms | 141.8 → 140.7 ms | 22.1 → 22.1 ms | 21.2 → 21.8 ms |
+
+Dense construction still has a long paint span. Separate 1100 px cProfile
+runs traversed about the same distance. Prefetch eligibility checks fell from
+309 to 16 and visible-row scans fell from 316 to 20. The profiles had different
+frame counts and their timings are excluded from the table.
+
+Three interleaved six-feed runs used 150 invented text posts per feed. After
+visiting the sixth feed, mounted views fell from six to two and bound rows
+from 906 to 302. Median process RSS fell from 328.3 MiB to 204.1 MiB. Returning
+to the first feed took a median of 362.5 ms to make its model ready, compared
+with 28.8 ms for the baseline with the feed still mounted. An installed
+19-visit stress run with forced garbage collection held at two live view
+wrappers and 302 live row wrappers after the first two visits. Process RSS
+settled around 222 MiB.
+
+The scroll workload uses local fixture textures and scripted input.
+Physical momentum, distinct-image downloads and decoding, other hardware, Orca
+and live-service operation remain unverified. Local reports, smoke captures and
+profiles are in the ignored `build-performance/review-followup/` directory.
+
+## Adversarial review — 1 December 2026
+
+Reviewed checkout `7257329` and verified source parity with installed Flatpak
+`c56392989e2336820ea9f6c0198e00981abea81ea8af2cdc292cc2eee73356e9`.
+Lint, desktop entry and schema validation passed. The nested Flatpak launch
+failed to allocate an instance ID. The host-launched GNOME 51 checkout suite
+passed all 414 tests with zero skips.
+The full installed offline demo smoke passed on a rerun with a longer time
+limit after the first run reached its 60-second limit.
+
+Installed-app probes with invented data reproduced a successful sign-out retry
+that left a draft on disk, a notification update that restored unread markers
+after mark-as-seen, a failed feed-head jump with its retry control offscreen,
+and foreground worker rejection when automatic image requests filled the queue.
+A hidden feed retained 151 bound rows after switching feeds.
+
+One scripted Wayland/Vulkan run at each of 480 and 1100 logical pixels mounted
+150 mixed-media posts. The longest observed paint span during feed creation
+was 182 ms and 179 ms respectively. Both widths scrolled about 71,500 logical
+pixels over two passes with zero row rebinds and a 7.0–9.4 ms p95 paint span.
+These runs used local fixture images. Live service behavior, screen-reader
+output and physical momentum remain unverified.
 
 ## Feed tab jump to top — 30 November 2026
 

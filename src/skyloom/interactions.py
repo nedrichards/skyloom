@@ -299,6 +299,13 @@ class Interactions:
         self.update_actions()
         return toast
 
+    def retire_view(self, view):
+        if self.undo_action is not None and self.undo_action[1] is view:
+            self.undo_action = None
+            if self.undo_toast is not None:
+                self.undo_toast.dismiss()
+                self.undo_toast = None
+
     def undo(self):
         pending = self.undo_action
         self.undo_action = None

@@ -13,8 +13,7 @@ class FeedCoordination:
         self.gap_states = {}
         self.gap_attempted = set()
         self.refresh_error = None
-        unmap = view.connect("unmap", self.clear_refresh_error)
-        view.cleanups.append(lambda: view.disconnect(unmap))
+        view.signals.connect(view, "unmap", self.clear_refresh_error)
         view.cleanups.append(self.clear_refresh_error)
 
     def clear_refresh_error(self, *_args):
@@ -51,7 +50,8 @@ class FeedCoordination:
         self.window.overlay.add_toast(toast)
 
     def autoload_gap(self):
-        if len(self.gap_attempted) >= 8:
+        pager = self.window.pagers[self.feed]
+        if not pager.gaps or len(self.gap_attempted) >= 8:
             return False
         for _y, row in self.view.interaction.visible_rows():
             gap = row._value
@@ -60,7 +60,7 @@ class FeedCoordination:
                 and gap.cursor
                 # A leading gap has no retained head to bridge from. Leave it
                 # manual; Go to top fetches the actual newest page instead.
-                and gap.before != self.window.pagers[self.feed].posts[0].uri
+                and gap.before != pager.posts[0].uri
                 and not gap.busy
                 and not gap.error
                 and (gap.before, gap.cursor) not in self.gap_attempted
