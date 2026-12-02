@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
@@ -65,6 +65,7 @@ class Storage:
         self._state_lock = threading.Lock()
         self._io_locks = {}
         self._epochs = {}
+        self._cleanup_tokens = {}
         self._initialized = set()
         self._windows = OrderedDict()
         self._bookmark_changes = OrderedDict()
@@ -79,6 +80,8 @@ class Storage:
 
     def activate(self, account):
         with self._io_lock(account):
+            if account in self._cleanup_tokens:
+                self.clear(account)
             with self._state_lock:
                 token = self._epochs.get(account, 0) + 1
                 self._epochs[account] = token
@@ -88,7 +91,7 @@ class Storage:
     def run(self, account, token, operation, *args):
         """Validate ownership inside the same IO lock used by clear, even after cancellation."""
         with self._io_lock(account):
-            if token != self.token(account):
+            if account in self._cleanup_tokens or token != self.token(account):
                 return None
             return getattr(self, operation)(account, *args)
 
@@ -520,13 +523,17 @@ class Storage:
 
     def clear(self, account, token=None):
         with self._io_lock(account):
-            if token is not None and token != self.token(account):
+            owner = self._cleanup_tokens.get(account, self.token(account))
+            if token is not None and token != owner:
                 return
-            with self._state_lock:
-                self._epochs[account] = self._epochs.get(account, 0) + 1
+            if account not in self._cleanup_tokens:
+                self._cleanup_tokens[account] = owner
+                with self._state_lock:
+                    self._epochs[account] = owner + 1
             self._forget_windows(account)
             self.images.clear(account)
-            path = self.base / (hashlib.sha256(account.encode()).hexdigest() + ".db")
+            name = hashlib.sha256(account.encode()).hexdigest()
+            path = self.base / (name + ".db")
             if path.exists():
                 with self.connect(account) as db:
                     db.execute("PRAGMA secure_delete=ON")
@@ -542,11 +549,7 @@ class Storage:
                     self._bookmark_changes.pop(key)
             self._initialized.discard(account)
             self._last_cleanup.pop(account, None)
-            shutil.rmtree(
-                self.base / (hashlib.sha256(account.encode()).hexdigest() + "-images"),
-                ignore_errors=True,
-            )
-            shutil.rmtree(
-                self.base / (hashlib.sha256(account.encode()).hexdigest() + "-videos"),
-                ignore_errors=True,
-            )
+            for suffix in ("-images", "-videos"):
+                with suppress(FileNotFoundError):
+                    shutil.rmtree(self.base / (name + suffix))
+            del self._cleanup_tokens[account]

@@ -85,6 +85,9 @@ Account databases and prepared uploads live in `$XDG_DATA_HOME/skyloom`;
 encoded images live in `$XDG_CACHE_HOME/skyloom`. Under Flatpak these normally
 resolve beneath `~/.var/app/com.nedrichards.Skyloom/data/` and `cache/`.
 Tokens live in the login keyring; preferences use GSettings.
+Sign-out invalidates the account storage lease and keeps that lease eligible
+to retry cleanup. Skyloom removes the saved session after local cleanup, so a
+filesystem error leaves a saved session available after restart.
 
 Deleted-post tombstones are account-local and prevent stale cached/network
 responses restoring deleted content. Bookmarks use Bluesky's private service,

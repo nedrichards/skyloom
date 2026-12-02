@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retry incomplete sign-out cleanup and keep local writes blocked while it is
+  pending. Remove the saved session once local cleanup succeeds.
+
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 
 - Show multi-image posts in a compact grid and open the viewer at the selected image.

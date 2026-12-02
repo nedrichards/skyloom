@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import tempfile
 import time
@@ -9,6 +10,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 from atproto import AsyncClient
@@ -316,6 +318,53 @@ class Contract(unittest.IsolatedAsyncioTestCase):
             await self.service.feed()
         self.assertIn("session", message(caught.exception))
         self.assertIsNotNone(self.secrets.value)
+
+    async def test_signout_retry_finishes_cache_and_prepared_media_cleanup(self):
+        await self.login()
+        storage = self.service.storage
+        token = storage.token(DID)
+        await self.service.draft_save("new", {"text": "Invented draft"})
+        stem = hashlib.sha256(DID.encode()).hexdigest()
+        database = storage.base / (stem + ".db")
+        prepared = storage.base / (stem + "-images")
+        prepared.mkdir()
+        (prepared / "invented.png").write_bytes(b"fixture")
+
+        with (
+            patch.object(storage.images, "clear", side_effect=PermissionError),
+            self.assertRaisesRegex(UserError, "Try signing out again"),
+        ):
+            await self.service.sign_out()
+        self.assertIsNotNone(self.secrets.value)
+        self.assertTrue(database.exists())
+        with self.assertRaisesRegex(UserError, "Finish signing out"):
+            await self.service.feed()
+        self.assertIsNone(storage.run(DID, token, "get", "draft:new"))
+
+        clear_images = storage.images.clear
+
+        def deny_prepared(path):
+            if path == prepared:
+                raise PermissionError
+            raise FileNotFoundError
+
+        with (
+            patch.object(storage.images, "clear", wraps=clear_images) as image_clear,
+            patch("skyloom.storage.shutil.rmtree", side_effect=deny_prepared),
+            self.assertRaisesRegex(UserError, "Try signing out again"),
+        ):
+            await self.service.sign_out()
+        image_clear.assert_called_once_with(DID)
+        self.assertFalse(database.exists())
+        self.assertTrue(prepared.exists())
+        self.assertIsNone(storage.run(DID, storage.token(DID), "put", "draft:stale", {}))
+
+        await self.service.sign_out()
+        self.assertIsNone(self.service.account)
+        self.assertIsNone(self.secrets.value)
+        self.assertFalse(database.exists())
+        self.assertFalse(prepared.exists())
+        self.assertEqual(sum(r[0].endswith("deleteSession") for r in self.requests), 1)
 
     async def test_feed_pagination_profile_and_thread(self):
         await self.login()

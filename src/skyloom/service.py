@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -63,6 +64,7 @@ class Service(BookmarkService, ProfileService, ThreadService):
         self.draft_lock = asyncio.Lock()
         self.persist_error = None
         self._storage_lease = None
+        self._sign_out_pending = False
         self.client.on_session_change(self._session_changed)
 
     def _published_head(self, page, actor, feed_filter="posts_with_replies"):
@@ -238,17 +240,10 @@ class Service(BookmarkService, ProfileService, ThreadService):
     async def sign_out(self):
         async with self.lock:
             account = self.account
-            # Clear keyring first; if it fails keep account context so the user can retry.
-            await self._secure_io(self.keyring().clear)
-            try:
-                # deleteSession expects refresh JWT, whereas the default SDK request uses access JWT.
-                session = self.client._session
-                await self.client.com.atproto.server.delete_session(
-                    headers={"Authorization": f"Bearer {session.refresh_jwt}"},
-                    ignore_session_check=True,
-                )
-            except Exception:  # noqa: BLE001, S110 — offline sign-out succeeds; errors may contain tokens.
-                pass  # Local sign-out still succeeds offline. No sensitive details logged.
+            if not self._sign_out_pending:
+                # Keep the account usable if the keyring is locked.
+                await self._secure_io(self.keyring().load)
+                self._sign_out_pending = True
             if account:
                 lease = getattr(self, "_storage_lease", None)
                 token = (
@@ -256,17 +251,38 @@ class Service(BookmarkService, ProfileService, ThreadService):
                     if lease and lease[0] == account.did
                     else self.storage.token(account.did)
                 )
-                await asyncio.to_thread(self.storage.clear, account.did, token)
+                try:
+                    await asyncio.to_thread(self.storage.clear, account.did, token)
+                except OSError, sqlite3.Error:
+                    raise UserError(
+                        "Couldn’t remove all local account data. Try signing out again."
+                    ) from None
+            # Keep the keyring entry recoverable across a restart until local cleanup succeeds.
+            await self._secure_io(self.keyring().clear)
+            try:
+                # deleteSession expects the refresh JWT.
+                session = self.client._session
+                await self.client.com.atproto.server.delete_session(
+                    headers={"Authorization": f"Bearer {session.refresh_jwt}"},
+                    ignore_session_check=True,
+                )
+            except Exception:  # noqa: BLE001, S110 — revocation is best effort and errors may contain tokens.
+                pass
+            await self.client.request.close()
             self.account = None
+            self._storage_lease = None
+            self._sign_out_pending = False
+            self.persist_error = None
             self._confirmed = None
             getattr(self, "_gate_overrides", {}).clear()
-            await self.client.request.close()
             self.client = self.client_factory()
             self.client.on_session_change(self._session_changed)
 
     @asynccontextmanager
     async def authenticated(self):
         async with self.lock:
+            if self._sign_out_pending:
+                raise UserError("Finish signing out in Preferences to continue.")
             if self.persist_error:
                 # A failed refresh write must be retried before using the rotated token again.
                 await self._session_changed(None, self.client._session)

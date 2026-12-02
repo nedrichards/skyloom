@@ -38,6 +38,8 @@ Sessions are saved in your login keyring. Unlock it and retry if unavailable;
 there is no plaintext fallback. Sign out in Preferences removes local account
 data and the saved session. If offline, server revocation may fail; you can also
 revoke the app password in Bluesky.
+If local cleanup fails, retry sign-out in Preferences. Skyloom keeps the saved
+session until cleanup succeeds.
 
 ## Using Skyloom
 
