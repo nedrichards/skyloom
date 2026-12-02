@@ -324,7 +324,15 @@ class DemoService(DemoThreadService):
             await asyncio.to_thread(self.storage.put, self.account.did, "draft:" + key, value)
 
     async def send(
-        self, text, attachments=(), reply=None, quote=None, *, video=None, expected_account=None
+        self,
+        text,
+        attachments=(),
+        reply=None,
+        quote=None,
+        *,
+        video=None,
+        expected_account=None,
+        video_publish=None,
     ):
         await self.pause()
         if expected_account is not None and self.account is not expected_account:
@@ -347,6 +355,8 @@ class DemoService(DemoThreadService):
             quote=quote,
             video=self.demo_video(video),
         )
+        if video_publish:
+            video_publish.begin_post()
         self.posts.insert(0, p)
         return SimpleNamespace(uri=p.uri, cid=p.cid)
 

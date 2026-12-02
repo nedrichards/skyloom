@@ -51,6 +51,7 @@ session until cleanup succeeds.
   JPEG/PNG images or one MP4 video, with descriptions. Videos must use H.264
   video and AAC audio, at most 10 minutes and 300 MB. Failed publishing preserves the draft;
   after a timeout, check your profile before retrying.
+  For a video post, Cancel upload keeps the draft until post creation begins.
 - New-post notifications keep your reading position. Go to top jumps to the
   newest posts. A “Where you left off” marker identifies the previous position
   when it remains in the feed, and Undo returns there. Double-click or double-tap

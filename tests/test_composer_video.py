@@ -1,5 +1,6 @@
 """Native composer video descriptions and failed-send draft recovery."""
 
+import asyncio
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -87,3 +88,36 @@ class ComposerVideo(StartupFixture, unittest.TestCase):
         self.assertEqual(restored.text(), "An invented video caption")
         self.assertEqual(restored.snapshot()["video"]["alt"], video.alt)
         self.assertTrue(restored.send_button.get_sensitive())
+
+    def test_cancelling_video_processing_keeps_the_saved_draft_editable(self):
+        from skyloom.video_upload import VideoAttachment
+
+        key = "invented-video-cancel"
+        editor = self.composer(key)
+        editor.video = VideoAttachment("invented-prepared.mp4", "An invented square", 1, 160, 90)
+        editor.buffer.set_text("An invented video caption")
+        stopped = []
+
+        async def send(*_args, video_publish, **_kwargs):
+            video_publish.report("Processing video…")
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                stopped.append(True)
+
+        self.app.service.send = send
+        editor.send()
+        self.wait(lambda: editor.feedback.get_text() == "Processing video…")
+        self.assertTrue(editor.cancel_button.get_sensitive())
+        editor.cancel_button.emit("clicked")
+        self.wait(lambda: not editor.sending)
+        self.assertEqual(stopped, [True])
+        self.assertTrue(editor.editor.get_editable())
+        self.assertIn("cancelled", editor.feedback.get_text())
+        self.assertIn("draft is saved", editor.feedback.get_text())
+
+        editor.force_close()
+        self.wait(lambda: self.window.composer is None)
+        restored = self.composer(key)
+        self.assertEqual(restored.text(), "An invented video caption")
+        self.assertEqual(restored.video.alt, "An invented square")

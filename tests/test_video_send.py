@@ -18,7 +18,7 @@ from skyloom.domain import Author, Post
 from skyloom.errors import UserError
 from skyloom.service import Service
 from skyloom.storage import Storage
-from skyloom.video_upload import VideoAttachment
+from skyloom.video_upload import VideoAttachment, VideoPublish, VideoPublishCancelled
 
 
 class VideoSend(unittest.IsolatedAsyncioTestCase):
@@ -99,6 +99,41 @@ class VideoSend(unittest.IsolatedAsyncioTestCase):
             await self.service.send("Invented video caption", video=self.video)
         self.assertEqual(helper.await_count, 1)
         self.assertEqual(self.requests, [])
+
+    async def test_video_cancel_before_post_creation_and_reject_after_boundary(self):
+        phases = []
+        progress = VideoPublish(phases.append)
+
+        async def prepared(*_args, **_kwargs):
+            self.assertTrue(progress.cancel())
+            return self.embed
+
+        def send():
+            return self.service.send(
+                "Invented video caption", video=self.video, video_publish=progress
+            )
+
+        with (
+            patch("skyloom.video_upload.upload_video", prepared),
+            self.assertRaises(VideoPublishCancelled),
+        ):
+            await progress.run(send)
+        self.assertEqual(self.requests, [])
+
+        progress = VideoPublish(phases.append)
+        original = self.service.client.send_post
+
+        async def posting(*args, **kwargs):
+            self.assertFalse(progress.cancel())
+            return await original(*args, **kwargs)
+
+        with (
+            patch("skyloom.video_upload.upload_video", AsyncMock(return_value=self.embed)),
+            patch.object(self.service.client, "send_post", posting),
+        ):
+            await progress.run(send)
+        self.assertEqual(phases, ["Publishing post…"])
+        self.assertEqual(len(self.requests), 1)
 
 
 class VideoStorageLease(unittest.TestCase):

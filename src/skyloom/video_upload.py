@@ -15,6 +15,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote, urlparse
 from uuid import uuid4
 
@@ -38,6 +39,62 @@ class VideoAttachment:
     duration: float = 0
     width: int = 0
     height: int = 0
+
+
+class VideoPublishCancelled(UserError):
+    def __init__(self):
+        super().__init__("Video publishing cancelled. Your draft is saved.")
+
+
+class VideoPublish:
+    """Coordinate GTK cancellation with the worker's one-way post creation boundary."""
+
+    def __init__(self, report):
+        self.report = report
+        self._lock = Lock()
+        self._task = None
+        self._cancelled = self._posting = False
+
+    def cancel(self):
+        with self._lock:
+            if self._posting or self._cancelled:
+                return False
+            self._cancelled = True
+            if self._task is not None:
+                self._task.get_loop().call_soon_threadsafe(self._task.cancel)
+            return True
+
+    @property
+    def cancelled(self):
+        with self._lock:
+            return self._cancelled
+
+    @property
+    def posting(self):
+        with self._lock:
+            return self._posting
+
+    async def run(self, send):
+        with self._lock:
+            if self._cancelled:
+                raise VideoPublishCancelled
+            task = self._task = asyncio.create_task(send())
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if self.cancelled:
+                raise VideoPublishCancelled from None
+            raise
+        finally:
+            with self._lock:
+                self._task = None
+
+    def begin_post(self):
+        with self._lock:
+            if self._cancelled:
+                raise VideoPublishCancelled
+            self._posting = True
+        self.report("Publishing post…")
 
 
 def validate_video(attachment):
@@ -260,7 +317,9 @@ async def _json(client, method, name, *, allowed=(200,), **kwargs):
         return result
 
 
-async def upload_video(service, attachment, *, http_client=None, poll_interval=1, poll_limit=180):
+async def upload_video(
+    service, attachment, *, http_client=None, poll_interval=1, poll_limit=180, report=None
+):
     try:
         async with asyncio.timeout(600):
             return await _upload_video(
@@ -269,6 +328,7 @@ async def upload_video(service, attachment, *, http_client=None, poll_interval=1
                 http_client=http_client,
                 poll_interval=poll_interval,
                 poll_limit=poll_limit,
+                report=report,
             )
     except TimeoutError:
         raise UserError(
@@ -276,10 +336,12 @@ async def upload_video(service, attachment, *, http_client=None, poll_interval=1
         ) from None
 
 
-async def _upload_video(service, attachment, *, http_client, poll_interval, poll_limit):
+async def _upload_video(service, attachment, *, http_client, poll_interval, poll_limit, report):
     """Called inside Service.authenticated(); uploads once and never publishes a post."""
     if error := validate_video(attachment):
         raise UserError(error)
+    if report:
+        report("Checking video…")
     inspected = await asyncio.to_thread(inspect_video, attachment.path)
     did = service.account.did
     file_size = await asyncio.to_thread(lambda: Path(inspected.path).stat().st_size)
@@ -325,6 +387,8 @@ async def _upload_video(service, attachment, *, http_client, poll_interval, poll
             finally:
                 await asyncio.to_thread(stream.close)
 
+        if report:
+            report("Uploading video…")
         job = await _json(
             client,
             "POST",
@@ -375,6 +439,8 @@ async def _upload_video(service, attachment, *, http_client, poll_interval, poll
                 )
             if attempt == poll_limit:
                 break
+            if attempt == 0 and report:
+                report("Processing video…")
             await asyncio.sleep(poll_interval)
             result = await _json(client, "GET", "getJobStatus", params={"jobId": expected_job})
             job = result.get("jobStatus", result)

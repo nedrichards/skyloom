@@ -10,7 +10,7 @@ from .keyboard import match
 from .richtext import counts, validate
 from .service import Attachment
 from .storage import post_restore
-from .video_upload import VideoAttachment
+from .video_upload import VideoAttachment, VideoPublish, VideoPublishCancelled
 from .widgets import box, button, label
 
 
@@ -32,6 +32,7 @@ class Composer(Adw.Dialog):
         self.preparing = False
         self.prepare_cancel = None
         self.sending = False
+        self.video_publish = None
         self.ready = False
         self.closed = False
         self.save_timer = None
@@ -426,36 +427,47 @@ class Composer(Adw.Dialog):
             return
         self.sending = True
         self.send_button.set_sensitive(False)
-        self.cancel_button.set_sensitive(False)
         self.add.set_sensitive(False)
         self.add_video.set_sensitive(False)
         self.editor.set_editable(False)
         self.attach_box.set_sensitive(False)
-        self.feedback.set_label("Uploading and processing video…" if self.video else "Publishing…")
+        self.feedback.set_label("Saving draft…" if self.video else "Publishing…")
         if self.save_timer:
             GLib.source_remove(self.save_timer)
             self.save_timer = None
 
         service, account = self.window.service, self.account
+        snapshot, text = self.snapshot(), self.text()
+        attachments, video = tuple(self.attachments), self.video
         draft_saved = False
+
+        def show_phase(phase):
+            if self.alive() and self.video_publish is progress and not progress.cancelled:
+                self.feedback.set_label(phase)
+                self.feedback.announce(phase, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+                if progress.posting:
+                    self.publish_cancel_button("Cancel", False)
+            return False
+
+        progress = VideoPublish(lambda phase: GLib.idle_add(show_phase, phase)) if video else None
+        self.video_publish = progress
+        self.publish_cancel_button("Cancel upload" if progress else "Cancel", bool(progress))
+
+        def send():
+            kwargs = {"video": video, "video_publish": progress} if progress else {}
+            return service.send(
+                text, attachments, self.reply, self.quote, expected_account=account, **kwargs
+            )
 
         async def publish():
             nonlocal draft_saved
             if service.account is not account:
                 return None
-            await service.draft_save(self.key, self.snapshot_value)
+            await service.draft_save(self.key, snapshot)
             draft_saved = True
             if service.account is not account:
                 return None
-            kwargs = {"video": self.send_video} if self.send_video else {}
-            result = await service.send(
-                self.send_text,
-                self.send_attachments,
-                self.reply,
-                self.quote,
-                expected_account=account,
-                **kwargs,
-            )
+            result = await progress.run(send) if progress else await send()
             cleanup_failed = False
             if service.account is account:
                 try:
@@ -463,13 +475,6 @@ class Composer(Adw.Dialog):
                 except Exception:  # noqa: BLE001 — publishing succeeded; never invite a duplicate retry.
                     cleanup_failed = True
             return result, cleanup_failed
-
-        self.snapshot_value, self.send_text, self.send_attachments = (
-            self.snapshot(),
-            self.text(),
-            tuple(self.attachments),
-        )
-        self.send_video = self.video
 
         def success(outcome):
             if not self.alive():
@@ -491,11 +496,15 @@ class Composer(Adw.Dialog):
             if not self.alive():
                 return
             self.sending = False
-            self.cancel_button.set_sensitive(True)
+            self.video_publish = None
+            self.publish_cancel_button("Cancel", True)
             self.editor.set_editable(True)
             self.attach_box.set_sensitive(True)
             self.changed()
-            if draft_saved:
+            if draft_saved and progress and progress.cancelled:
+                msg = str(VideoPublishCancelled())
+                self.editor.grab_focus()
+            elif draft_saved:
                 msg += (
                     " Your draft is saved. If the connection failed, check your profile "
                     "before trying again to avoid a duplicate."
@@ -506,8 +515,18 @@ class Composer(Adw.Dialog):
 
         self.window.worker.submit(publish(), success, failure)
 
+    def publish_cancel_button(self, text, sensitive):
+        self.cancel_button.set_label(text)
+        description = "Keep or discard draft" if text == "Cancel" else "Cancel video publishing"
+        self.cancel_button.set_tooltip_text(description)
+        self.cancel_button.update_property([Gtk.AccessibleProperty.LABEL], [description])
+        self.cancel_button.set_sensitive(sensitive)
+
     def close_attempt(self, *_args):
         if self.sending:
+            if self.video_publish and self.video_publish.cancel():
+                self.publish_cancel_button("Cancel upload", False)
+                self.feedback.set_label("Cancelling video publishing…")
             return
         if not self.ready:
             self.force_close()

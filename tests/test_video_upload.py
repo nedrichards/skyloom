@@ -110,7 +110,9 @@ class VideoUploadContracts(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_scoped_tokens_stream_once_poll_then_embed(self):
-        embed = await self.upload()
+        phases = []
+        embed = await self.upload(report=phases.append)
+        self.assertEqual(phases, ["Checking video…", "Uploading video…", "Processing video…"])
         self.assertEqual(embed.alt, self.attachment.alt)
         self.assertEqual(embed.aspect_ratio.width, 320)
         self.assertEqual(embed.video.mime_type, "video/mp4")

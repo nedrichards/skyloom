@@ -118,6 +118,9 @@ MP4/H.264/AAC, strips metadata without re-encoding, and retains private copies
 until sign-out. Upload streams to the fixed Bluesky video service using scoped,
 short-lived service authorisation and bounded processing polls. Uploads and post
 creation are never automatically retried.
+The composer saves the draft before starting, reports video upload and processing
+separately, and accepts cancellation until the worker enters the post creation
+request.
 
 See `storage.py` and `media.py` for retention limits and cleanup. These are local
 application files, not separately encrypted backups. Use temporary demo storage

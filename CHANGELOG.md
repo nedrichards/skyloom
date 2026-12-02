@@ -6,6 +6,8 @@
   pending. Remove the saved session once local cleanup succeeds.
 - Retain confirmed notification seen state when showing a staged update.
 - Show a retry in the current viewport when fetching the newest posts fails.
+- Show the video publishing phase and keep the draft when cancelling before
+  post creation begins.
 
 - Double-click or double-tap the selected feed tab to jump to the newest posts.
 

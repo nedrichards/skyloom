@@ -610,7 +610,15 @@ class Service(BookmarkService, ProfileService, ThreadService):
         return self._local("put", "draft:" + key, value, serial=True)
 
     async def send(
-        self, text, attachments=(), reply=None, quote=None, *, video=None, expected_account=None
+        self,
+        text,
+        attachments=(),
+        reply=None,
+        quote=None,
+        *,
+        video=None,
+        expected_account=None,
+        video_publish=None,
     ):
         error = validate(text, attachments, video)
         if error:
@@ -656,7 +664,8 @@ class Service(BookmarkService, ProfileService, ThreadService):
             if video is not None:
                 from .video_upload import upload_video
 
-                embed = await upload_video(self, video)
+                progress = {"report": video_publish.report} if video_publish else {}
+                embed = await upload_video(self, video, **progress)
             if quote:
                 record = models.AppBskyEmbedRecord.Main(record={"uri": quote.uri, "cid": quote.cid})
                 embed = (
@@ -666,6 +675,8 @@ class Service(BookmarkService, ProfileService, ThreadService):
                 )
             # No automatic retry: a timeout can occur after the server creates the post.
             created = self.client.get_current_time_iso()
+            if video_publish:
+                video_publish.begin_post()
             result = await self.client.send_post(
                 text, reply_to=reply_ref, embed=embed, facets=facets, langs=["en"]
             )
