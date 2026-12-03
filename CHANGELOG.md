@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Preserve unread drafts when restoration fails or the composer closes during
+  loading. Replacing a prepared image also preserves the previous copy if the
+  new write fails.
+- Keep confirmed bookmark removals and post deletions visible across stale
+  server reads and local cache failures.
+- Recognise the PDS's missing-record response when opening profile and thread
+  controls or removing a record.
+- Keep sign-in and write requests on their original HTTPS origin through redirects.
+- Hide posts covered by list mutes, list blocks or a block by the author. Hiding
+  a labelled parent also dismisses its open preview on Home.
+
 - Retry incomplete sign-out cleanup and keep local writes blocked while it is
   pending. Remove the saved session once local cleanup succeeds.
 - Retain confirmed notification seen state when showing a staged update.

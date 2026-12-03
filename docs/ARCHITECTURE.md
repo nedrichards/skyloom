@@ -25,6 +25,11 @@ GTK runs on the main thread. The worker owns the asyncio loop and sends
 completions back through GLib. When tracing a stale result, follow its request
 scope, page lifetime and account generation from submission to completion.
 
+The SDK request hook checks HTTPS on every hop. For procedures, it carries the
+original host and port through the redirect chain, including redirects that
+change the HTTP method. Repository reads recognise the named `RecordNotFound`
+error when the PDS returns HTTP 400.
+
 `sdk.py` uses atproto's public model serializer, including its unknown-record
 fallback, and the 0.0.74 typed page-item interface. Adapters convert one fetched
 page into immutable app records; native pagers retain responsibility for bounded
@@ -106,7 +111,13 @@ to retry cleanup. Skyloom removes the saved session after local cleanup, so a
 filesystem error leaves a saved session available after restart.
 
 Deleted-post tombstones are account-local and prevent stale cached/network
-responses restoring deleted content. Bookmarks use Bluesky's private service,
+responses restoring deleted content. Storage commits the tombstone before
+rewriting archived posts and quotes. If SQLite cannot commit it, the running
+process retains the deletion and retries local cleanup on later reads.
+If the app exits after committing the tombstone but before finishing the cache
+rewrite, reads still hide the content. Older payload bytes can remain on disk
+until cache eviction or sign-out.
+Bookmarks use Bluesky's private service,
 separate from the local feed reading-position bookmarks. Thread/post gate writes
 preserve unrelated fields and compare record versions; separate reply and quote
 saves make partial failures explicit.

@@ -87,10 +87,13 @@ def open_bookmarks(window):
             )
             added = view.set_items(view.records.items, lambda item: item.uri, reset=reset)
             view.load_more = lambda: load(False)
+            message = ""
+            if not view.records.items:
+                message = "Load more saved posts." if view.records.cursor else "No saved posts."
             view.paging.complete(
                 view.records.cursor,
                 len(view.records.items) if reset else added,
-                "No saved posts." if not view.records.items else "",
+                message,
             )
 
         def failed(message):

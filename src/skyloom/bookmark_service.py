@@ -2,6 +2,7 @@
 
 import re
 import time
+from contextlib import suppress
 from dataclasses import dataclass, replace
 
 from .confirmed import ConfirmedState
@@ -77,20 +78,26 @@ class BookmarkService(ConfirmedState):
                 {"limit": 30, "cursor": cursor}
             )
             page = bookmark_page({"bookmarks": page_items(result), "cursor": result.cursor})
-            posts = tuple(item for item in page.items if isinstance(item, Post))
+            confirmed = self.confirmed()
+            items = tuple(
+                item
+                for item in page.items
+                if confirmed.fields("post", item.uri).get("bookmarked") is not False
+            )
+            posts = tuple(item for item in items if isinstance(item, Post))
             if not posts:
-                return page
+                return replace(page, items=items)
             reconciled = await self._io("reconcile_page", Page(posts))
             latest = {post.uri: post for post in reconciled.posts}
-            items = []
-            for item in page.items:
+            projected = []
+            for item in items:
                 post = latest.get(item.uri)
                 if post and post.unavailable == "This post was deleted.":
                     item = UnavailableBookmark(item.uri, post.unavailable)
                 elif post:
-                    item = self.confirmed().post(post)
-                items.append(item)
-            return replace(page, items=tuple(items))
+                    item = confirmed.post(post)
+                projected.append(item)
+            return replace(page, items=tuple(projected))
 
     async def bookmark(self, post, saved, *, expected_account=None):
         uri = post.uri
@@ -109,5 +116,8 @@ class BookmarkService(ConfirmedState):
                 await self.client.app.bsky.bookmark.create_bookmark({"uri": uri, "cid": post.cid})
             else:
                 await self.client.app.bsky.bookmark.delete_bookmark({"uri": uri})
-            await self._io("bookmark_post", uri, saved)
+            self.confirmed().remember("post", uri, bookmarked=saved)
+            # A cache failure cannot undo the server's confirmation.
+            with suppress(Exception):
+                await self._io("bookmark_post", uri, saved)
         return replace(post, bookmarked=saved) if isinstance(post, Post) else post

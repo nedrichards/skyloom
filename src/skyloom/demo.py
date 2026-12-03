@@ -228,12 +228,15 @@ class DemoService(DemoThreadService):
 
     async def delete_post(self, post, *, expected_account=None):
         await self.pause()
-        if expected_account is not None and self.account is not expected_account:
+        account = self.account
+        if account is None or (expected_account is not None and account is not expected_account):
             raise UserError("The signed-in account changed. Reopen the post.")
-        if post.author.did != self.account.did:
+        if post.author.did != account.did:
             raise UserError("Only your own posts can be deleted.")
         self.posts = [reconcile_deleted(p, {post.uri}) for p in self.posts]
-        await asyncio.to_thread(self.storage.delete_post, self.account.did, post.uri)
+        await asyncio.to_thread(
+            self.storage.run, account.did, self.storage_token, "delete_post", post.uri
+        )
         return deleted_post(post)
 
     async def bookmarks(self, cursor=None):

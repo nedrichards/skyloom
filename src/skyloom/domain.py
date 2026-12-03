@@ -24,6 +24,17 @@ class Author:
     banner: str = ""
     avatar_local: bool = False
     banner_local: bool = False
+    blocked_by: bool = False
+    blocking_by_list: bool = False
+    muted_by_list: bool = False
+
+    @property
+    def block_active(self) -> bool:
+        return bool(self.blocking or self.blocked_by or self.blocking_by_list)
+
+    @property
+    def mute_active(self) -> bool:
+        return self.muted or self.muted_by_list
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +394,13 @@ def safe_https_url(value: str) -> str:
 
 def author_from(d: dict) -> Author:
     viewer = d.get("viewer") or {}
+    blocking = viewer.get("blocking") or ""
+    blocking_by_list = viewer.get("blockingByList") is not None
+    # AppView can return a list URI in the blocking field.
+    if blocking and blocking.split("/")[3:4] != ["app.bsky.graph.block"]:
+        blocking_by_list = True
+        blocking = ""
+    muted_by_list = viewer.get("mutedByList") is not None
     return Author(
         did=d.get("did", ""),
         handle=d.get("handle", "Unknown account"),
@@ -393,10 +411,14 @@ def author_from(d: dict) -> Author:
         following_count=d.get("followsCount"),
         posts_count=d.get("postsCount"),
         following=viewer.get("following", ""),
-        muted=viewer.get("muted", False),
-        blocking=viewer.get("blocking", ""),
+        # AppView's full mute flag includes list mutes.
+        muted=bool(viewer.get("muted")) and not muted_by_list,
+        blocking=blocking,
         labels=tuple(x.get("val", "labelled") for x in d.get("labels", [])),
         banner=safe_url(d.get("banner", "")),
+        blocked_by=bool(viewer.get("blockedBy")),
+        blocking_by_list=blocking_by_list,
+        muted_by_list=muted_by_list,
     )
 
 

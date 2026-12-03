@@ -10,7 +10,7 @@ from atproto_client.exceptions import AtProtocolError
 
 from .conversation import ThreadGap
 from .errors import UserError
-from .sdk import model_data
+from .sdk import model_data, record_not_found
 
 THREAD = "app.bsky.feed.threadgate"
 POST = "app.bsky.feed.postgate"
@@ -90,7 +90,7 @@ class ThreadService:
                 )
             )
         except AtProtocolError as exc:
-            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+            if not record_not_found(exc):
                 raise
             record = {"$type": collection, "post": uri, "createdAt": datetime.now(UTC).isoformat()}
             return Gate(owner, collection, rkey, "", json.dumps(record), self.account)

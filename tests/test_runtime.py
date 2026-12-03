@@ -185,11 +185,20 @@ class ImageTests(unittest.TestCase):
                     worker=SimpleNamespace(submit=lambda *args: requests.append(args)),
                 ),
                 closed=False,
+                ready=True,
+                saving_close=False,
+                sending=False,
+                preparing=False,
+                video=None,
+                account=account,
                 add=SimpleNamespace(set_sensitive=lambda _: None),
+                add_video=SimpleNamespace(set_sensitive=lambda _: None),
+                update_send_sensitivity=lambda: None,
                 attachments=[],
                 render_attachments=lambda: self.fail("Stale preparation changed the composer"),
                 changed=lambda: self.fail("Stale preparation changed the draft"),
             )
+            owner.alive = lambda: not owner.closed and service.account is account
             with patch("skyloom.composer.Gtk.FileDialog", return_value=dialog):
                 Composer.choose_image(owner)
                 owner.closed = True
@@ -477,3 +486,29 @@ class ImageTests(unittest.TestCase):
                 prepare(str(bad), Path(directory) / "prepared")
             with self.assertRaises(UserError):
                 decode(b"unsupported")
+
+    def test_preparation_preserves_existing_private_copy_when_write_fails(self):
+        from unittest.mock import patch
+
+        from skyloom.media import prepare
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.png"
+            prepared = Path(directory) / "prepared"
+            pix = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 8, 8)
+            pix.fill(0x3584E4FF)
+            pix.savev(str(path), "png", [], [])
+            target = Path(prepare(path, prepared))
+            payload = target.read_bytes()
+            inode = target.stat().st_ino
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+            with (
+                patch("skyloom.media.os.fsync", side_effect=OSError("Invented disk failure")),
+                self.assertRaisesRegex(OSError, "Invented disk failure"),
+            ):
+                prepare(path, prepared)
+
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(target.stat().st_ino, inode)
+            self.assertEqual(list(prepared.iterdir()), [target])

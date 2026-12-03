@@ -10,7 +10,7 @@ from atproto_client.exceptions import AtProtocolError
 from .domain import author_from
 from .errors import UserError
 from .richtext import counts
-from .sdk import model_data, page_items
+from .sdk import model_data, page_items, record_not_found
 
 COLLECTION = "app.bsky.actor.profile"
 
@@ -63,7 +63,7 @@ class ProfileService:
                     )
                 )
             except AtProtocolError as exc:
-                if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+                if record_not_found(exc):
                     return EditableProfile(did, "", json.dumps({"$type": COLLECTION}), self.account)
                 raise
             record = result.get("value")

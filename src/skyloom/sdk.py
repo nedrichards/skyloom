@@ -2,6 +2,7 @@
 
 from atproto_client.models.base import ModelBase
 from atproto_client.models.blob_ref import BlobRef
+from atproto_client.models.common import XrpcError
 from atproto_client.models.dot_dict import DotDict
 from atproto_client.models.utils import get_model_as_dict
 from atproto_client.utils import PaginatedResponse
@@ -23,3 +24,16 @@ def page_items(response: PaginatedResponse, convert=None):
     """Convert this already-fetched page only; never fetch or retain other pages."""
     items = (model_data(item) for item in response.get_page_items())
     return tuple(map(convert, items)) if convert is not None else tuple(items)
+
+
+def record_not_found(exc):
+    """Recognize missing getRecord results from Bluesky and compatible PDSes."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return False
+    content = response.content
+    return response.status_code == 404 or (
+        response.status_code == 400
+        and isinstance(content, XrpcError)
+        and content.error == "RecordNotFound"
+    )

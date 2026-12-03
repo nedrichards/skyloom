@@ -150,6 +150,9 @@ class Window(Adw.ApplicationWindow):
         self.revealed_labels.clear()
         for gate in list(self.content_gates):
             gate.sync()
+        self.sync_parent_peeks()
+
+    def sync_parent_peeks(self):
         for view in self.feed_views.values():
             view.sync_parent_peeks()
 
@@ -1668,16 +1671,19 @@ class Window(Adw.ApplicationWindow):
                 follow.add_css_class("suggested-action" if not author.following else "flat")
                 self.online_control(follow)
                 controls.append(follow)
-                controls.append(
-                    self.online_control(
-                        button(
-                            "",
-                            "Mute or unmute this account",
-                            lambda: moderation("mute"),
-                            "Unmute" if author.muted else "Mute",
+                if author.muted_by_list and not author.muted:
+                    controls.append(label("Muted by a list", "dim-label"))
+                else:
+                    controls.append(
+                        self.online_control(
+                            button(
+                                "",
+                                "Mute or unmute this account",
+                                lambda: moderation("mute"),
+                                "Unmute" if author.muted else "Mute",
+                            )
                         )
                     )
-                )
                 controls.append(
                     self.online_control(
                         button(

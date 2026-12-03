@@ -81,6 +81,10 @@ def text(value, css=None):
     return widget
 
 
+def content_revealed(window, key):
+    return window.revealed_labels.get(key, not window.settings.get_boolean("warn-labelled-content"))
+
+
 class LabelledContent(Gtk.Box):
     def __init__(self, window, key, labels, build, *, author_labels=()):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -222,13 +226,14 @@ class LabelledContent(Gtk.Box):
         for gate in tuple(self.window.content_gates):
             if gate.key == self.key:
                 gate.sync()
+        sync_previews = getattr(self.window, "sync_parent_peeks", None)
+        if self.key[0] == "post" and sync_previews is not None:
+            sync_previews()
         if focused:
             (self.hide_button if revealed else self.show_button).grab_focus()
 
     def sync(self):
-        revealed = self.window.revealed_labels.get(
-            self.key, not self.window.settings.get_boolean("warn-labelled-content")
-        )
+        revealed = content_revealed(self.window, self.key)
         if revealed and self.revealer.get_child() is None:
             self.revealer.set_child(self.build())
         if not revealed and self.show_button is None:

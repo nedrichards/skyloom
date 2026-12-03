@@ -32,7 +32,7 @@ from .network import new_client
 from .profile_service import ProfileService
 from .richtext import facets_for, validate
 from .sdk import model_data as data
-from .sdk import page_items
+from .sdk import page_items, record_not_found
 from .storage import Storage
 from .thread_service import ThreadService
 
@@ -120,9 +120,12 @@ class Service(BookmarkService, ProfileService, ThreadService):
         return serialized() if serial else execute()
 
     async def _secure_io(self, operation, *args):
-        # Keep the surrounding SDK lock until the blocking keyring call stops.
+        return await self._complete_io(asyncio.to_thread(operation, *args))
+
+    async def _complete_io(self, call):
+        # Keep the surrounding SDK lock until the blocking IO call stops.
         # Cancellation of its awaiter cannot cancel a running filesystem thread.
-        task = asyncio.create_task(asyncio.to_thread(operation, *args))
+        task = asyncio.create_task(call)
         cancelled = False
         while not task.done():
             try:
@@ -430,7 +433,10 @@ class Service(BookmarkService, ProfileService, ThreadService):
 
     async def mutate(self, post, kind):
         async with self.authenticated():
-            if post.unavailable == "This post was deleted." or kind not in ("like", "repost"):
+            if self.confirmed().post(post).unavailable == "This post was deleted." or kind not in (
+                "like",
+                "repost",
+            ):
                 raise UserError("This post action is not supported.")
             field, count = ("like_uri", "likes") if kind == "like" else ("repost_uri", "reposts")
             if getattr(post, field):
@@ -457,23 +463,29 @@ class Service(BookmarkService, ProfileService, ThreadService):
                 or not post.cid
             ):
                 raise UserError("Only your own posts can be deleted.")
+            changes = self.confirmed()
+            if changes.fields("deletion", post.uri):
+                return deleted_post(post)
             params = {"repo": self.account.did, "collection": "app.bsky.feed.post", "rkey": rkey}
             try:
                 record = data(await self.client.com.atproto.repo.get_record(params))
             except AtProtocolError as exc:
-                if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                if not record_not_found(exc):
                     raise
             else:
+                value = record.get("value")
                 if (
                     record.get("uri") != post.uri
                     or record.get("cid") != post.cid
-                    or record.get("value", {}).get("$type") != "app.bsky.feed.post"
+                    or not isinstance(value, dict)
+                    or value.get("$type") != "app.bsky.feed.post"
                 ):
                     raise UserError("This post has changed. Refresh it before deleting.")
                 await self.client.com.atproto.repo.delete_record({**params, "swapRecord": post.cid})
-            self.confirmed().forget("published", post.uri)
-            self.confirmed().forget("post", post.uri)
-            await self._io("delete_post", post.uri)
+            changes.forget("published", post.uri)
+            changes.forget("post", post.uri)
+            changes.remember("deletion", post.uri, deleted=True)
+            await self._complete_io(self._io("delete_post", post.uri))
             return deleted_post(post)
 
     async def _delete_record(self, value, collection, subject):
@@ -492,7 +504,7 @@ class Service(BookmarkService, ProfileService, ThreadService):
         try:
             record = data(await self.client.com.atproto.repo.get_record(params))
         except AtProtocolError as exc:
-            if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            if record_not_found(exc):
                 return  # Already removed: keep undo actions idempotent.
             raise
         content = record.get("value")
@@ -644,10 +656,15 @@ class Service(BookmarkService, ProfileService, ThreadService):
                 )
             embed = None
             if attachments:
+
+                def read_image(path):
+                    with Path(path).open("rb") as source:
+                        return source.read(1_000_001)
+
                 images = []
                 for a in attachments:
                     try:
-                        payload = await asyncio.to_thread(Path(a.path).read_bytes)
+                        payload = await asyncio.to_thread(read_image, a.path)
                     except OSError:
                         raise UserError(
                             "An image is no longer available. Remove it and attach it again."

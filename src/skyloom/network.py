@@ -11,18 +11,30 @@ from atproto_client.request import AsyncRequest
 from .errors import UserError
 
 
-async def require_https(request):
+async def guard_request(request):
     # HTTPX calls request hooks for every redirect hop too. The SDK can replace
     # its PDS endpoint from session/DID data, bypassing the sign-in form check.
     if request.url.scheme != "https" or request.url.userinfo:
         raise UserError("The server must use HTTPS without credentials in its address.")
 
+    # HTTPX carries extensions to each hop, including when a redirect changes
+    # POST to GET. Keep each procedure on its original HTTPS origin.
+    origin = (request.url.host, request.url.port)
+    initial = request.extensions.get("skyloom.procedure_origin")
+    if initial is None and request.method == "POST":
+        request.extensions["skyloom.procedure_origin"] = origin
+    elif initial is not None and initial != origin:
+        raise UserError("The server redirected this operation to a different origin.")
+
 
 class Request(AsyncRequest):
     def __init__(self, **kwargs):
-        hooks = {key: list(value) for key, value in kwargs.pop("event_hooks", {}).items()}
-        hooks.setdefault("request", []).append(require_https)
-        super().__init__(timeout=20, event_hooks=hooks, **kwargs)
+        hooks = {key: list(value) for key, value in (kwargs.pop("event_hooks", None) or {}).items()}
+        request_hooks = hooks.setdefault("request", [])
+        if guard_request not in request_hooks:
+            request_hooks.append(guard_request)
+        kwargs.setdefault("timeout", 20)
+        super().__init__(event_hooks=hooks, **kwargs)
         self.retry_at = 0.0
 
     async def _send_request(self, method, url, **kwargs):

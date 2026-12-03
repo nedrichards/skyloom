@@ -1,9 +1,12 @@
 """Private bookmark contracts through the pinned SDK and invented HTTP records."""
 
 import json
+import sqlite3
 import unittest
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from atproto import AsyncClient
@@ -122,6 +125,39 @@ class BookmarkContracts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.cursor, "next")
         self.assertEqual(page.items, (UnavailableBookmark(URI, "This post is unavailable."),))
         self.assertEqual(dict(self.calls[-1].url.params), {"limit": "30", "cursor": "previous"})
+
+    async def test_confirmed_remove_hides_lagging_membership_even_when_cache_write_fails(self):
+        self.response = {}
+        saved = replace(self.post, bookmarked=True)
+        cache = AsyncMock(side_effect=sqlite3.OperationalError)
+        with patch.object(self.adapter, "_io", cache):
+            removed = await self.adapter.bookmark(saved, False)
+        self.assertFalse(removed.bookmarked)
+        self.assertFalse(self.adapter.confirmed().post(saved).bookmarked)
+        cache.assert_awaited_once_with("bookmark_post", URI, False)
+        self.assertEqual(len(self.calls), 1)
+
+        self.response = {
+            "cursor": "next",
+            "bookmarks": [
+                {
+                    "subject": {"uri": uri, "cid": CID},
+                    "item": {
+                        "$type": "app.bsky.feed.defs#notFoundPost",
+                        "uri": uri,
+                        "notFound": True,
+                    },
+                }
+                for uri in (URI, URI + "2")
+            ],
+        }
+        page = await self.adapter.bookmarks()
+        self.assertEqual(page.cursor, "next")
+        self.assertEqual(tuple(item.uri for item in page.items), (URI + "2",))
+
+        self.response = {}
+        await self.adapter.bookmark(self.post, True)
+        self.assertTrue(self.adapter.confirmed().post(self.post).bookmarked)
 
     async def test_available_post_maps_viewer_state(self):
         self.response = {

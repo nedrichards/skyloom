@@ -4,6 +4,32 @@ Live-account interoperability and human accessibility/hardware acceptance remain
 open. Default-renderer performance comparisons cover one local Wayland/Vulkan
 setup. See [ROADMAP.md](ROADMAP.md) for distribution and validation follow-up.
 
+## Failure-path review — 3 December 2026
+
+The review traced session redirects, draft restore and close, prepared media,
+bookmark membership, post deletion, record lookup errors and moderation in
+post cards and Home previews. Regression fixtures exercise a failed draft
+read, failed image replacement, a missing repository record, delayed bookmark
+indexing, separate tombstone and cache rewrite failures, and hiding a parent
+while its preview is open. All network fixtures use invented records.
+
+The x86_64 Flatpak built offline and was installed from `skyloom-origin` at
+`ccb16b23c9b0a3537085953d16ad1ac249a8397ba29b612df0f6b5f5e0230a7d`.
+All 59 installed Python modules matched the checkout. Lint, formatting,
+compilation, desktop entry, schema and dependency-lock checks passed.
+
+Both checkout and installed suites passed 439 tests with zero skips on an
+isolated composited X11 display using Cairo. The installed full demo smoke
+passed and produced 45 invented-data captures. The nested Flatpak launcher could
+not allocate an instance ID, so validation used the host launcher. The
+documents portal mount was unavailable during the final run. File access for
+the invented fixtures used explicit mounts.
+
+An earlier desktop run failed popover mapping and text selection assertions.
+Both passed in the isolated suites. These results cover the automated GTK
+interactions. Live PDS requests, physical input and ARM64 execution remain
+outside this run.
+
 ## Adaptive feed memory — 1 December 2026
 
 The installed x86_64 Flatpak

@@ -5,6 +5,8 @@ from collections import OrderedDict
 from dataclasses import replace
 from datetime import datetime
 
+from .domain import deleted_post
+
 
 class ConfirmedChanges:
     def __init__(self, owner, clock=time.monotonic, ttl=120, limit=2000):
@@ -53,6 +55,8 @@ class ConfirmedChanges:
         return self.apply("author", author.did, author)
 
     def post(self, post):
+        if self.fields("deletion", post.uri):
+            return deleted_post(post)
         changes = {"author": self.author(post.author)}
         if post.quote:
             changes["quote"] = self.post(post.quote)

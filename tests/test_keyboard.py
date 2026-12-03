@@ -3,6 +3,7 @@
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
+from weakref import WeakSet
 
 from gtk_support import DISPLAY, settle
 
@@ -95,6 +96,8 @@ class KeyboardTests(unittest.TestCase):
         self.assertEqual(len(links), 3)
 
     def test_parent_peek_uses_retained_parent_and_dismisses_on_moderation_change(self):
+        from skyloom.widgets import PostRow
+
         parent = replace(self.posts[0], text="Invented parent context")
         reply = replace(self.posts[1], parent=(parent.uri, parent.cid))
         self.view.feed = object()
@@ -110,12 +113,55 @@ class KeyboardTests(unittest.TestCase):
         self.assertEqual(self.events, [])
         body.get_last_child().emit("clicked")
         self.assertEqual(self.events, [("open", reply.uri)])
-        row.parent_peek.popup()
-        self.view.update_post(replace(parent, author=replace(parent.author, muted=True)))
+        for restriction in ("muted", "blocked_by", "blocking_by_list", "muted_by_list"):
+            with self.subTest(restriction=restriction):
+                row.parent_peek.popup()
+                restricted = replace(parent.author, **{restriction: True})
+                self.view.update_post(replace(parent, author=restricted))
+                self.pump()
+                self.assertIsNone(row.parent_peek.get_popover())
+                self.assertFalse(row.parent_peek.get_visible())
+                self.assertTrue(row.position_pill.get_visible())
+                parent_row = next(
+                    row
+                    for row in self.view.rows
+                    if isinstance(row, PostRow) and row._value and row._value.uri == parent.uri
+                )
+                if parent_row.content is not None:
+                    self.assertFalse(parent_row.content.get_visible())
+                    self.assertEqual(parent_row.text.get_text(), "")
+                self.view.update_post(parent)
+
+    def test_hiding_labelled_parent_immediately_dismisses_open_preview(self):
+        from skyloom.widgets import PostRow
+        from skyloom.window import Window
+
+        self.window.content_gates = WeakSet()
+        self.window.revealed_labels = {}
+        self.window.feed_views = {"following": self.view}
+        self.window.sync_parent_peeks = lambda: Window.sync_parent_peeks(self.window)
+        self.window.settings.set_boolean("warn-labelled-content", False)
+        self.view.feed = object()
+        parent = replace(self.posts[0], labels=("sexual",))
+        reply = replace(self.posts[1], parent=(parent.uri, parent.cid))
+        self.view.set_posts([reply, parent])
         self.pump()
-        self.assertIsNone(row.parent_peek.get_popover())
-        self.assertFalse(row.parent_peek.get_visible())
-        self.assertTrue(row.position_pill.get_visible())
+        rows = {
+            row._value.uri: row
+            for row in self.view.rows
+            if isinstance(row, PostRow) and row._value is not None
+        }
+        preview = rows[reply.uri].parent_peek
+        gate = rows[parent.uri].gate
+        preview.popup()
+        self.pump()
+        self.assertTrue(preview.get_popover().get_mapped())
+
+        gate.hide_button.emit("clicked")
+        self.assertIsNone(preview.get_popover())
+        self.assertFalse(preview.get_visible())
+        gate.show_button.emit("clicked")
+        self.assertTrue(preview.get_visible())
 
     def key(self, key, modifiers=0):
         return self.window.interactions.key_pressed(None, key, key, modifiers)
@@ -401,6 +447,15 @@ class KeyboardTests(unittest.TestCase):
             self.assertIn(inserted, self.window.pagers["following"].posts)
 
     def test_top_fetches_evicted_head_and_supersedes_gap_request(self):
+        self.check_top_refresh(leading_gap=False, known_head=False)
+
+    def test_top_fetches_through_leading_gap(self):
+        self.check_top_refresh(leading_gap=True, known_head=False)
+
+    def test_top_fetches_even_when_head_is_retained(self):
+        self.check_top_refresh(leading_gap=False, known_head=True)
+
+    def check_top_refresh(self, *, leading_gap, known_head):
         from unittest.mock import Mock
 
         from skyloom.domain import Page, Pager
@@ -409,61 +464,63 @@ class KeyboardTests(unittest.TestCase):
         from skyloom.reading import ReadingSession
         from skyloom.window import Window
 
-        for leading_gap, known_head in ((False, False), (True, False), (False, True)):
-            with self.subTest(leading_gap=leading_gap, known_head=known_head):
-                before = self.posts[0].uri
-                pager = Pager(
-                    list(self.posts),
-                    "tail",
-                    page_starts={before: None if known_head else "older-page"},
-                    gaps={before: "between"} if leading_gap else {},
-                )
-                self.window.pagers = {"following": pager}
-                self.window.feed_views = {"following": self.view}
-                self.window.feed_id = "following"
-                self.window.auto_feeds = set()
-                self.window.refresh = lambda: Window.refresh(self.window)
-                self.window.feed_view = lambda: self.view
-                self.window.load_feed = Mock()
-                self.view.feed = FeedCoordination(self.window, self.view, "following")
-                self.view.reading = ReadingSession(self.window, self.view, "following")
-                if leading_gap:
-                    self.view.feed.gap_states[before] = FeedGap(before, "between", busy=True)
-                self.view.set_posts(pager.projected(self.view.feed.gap_states))
-                self.pump()
-                if not leading_gap:
-                    self.view.interaction.move("last")
-                    self.pump()
-                place = self.view.interaction.capture()
-                pending = Mock()
-                self.window.page_requests["feed:following"] = pending
-                self.assertTrue(self.window.interactions.top())
-                pending.cancel.assert_called_once()
-                self.window.load_feed.assert_called_once_with("following", reset=True)
-                self.assertNotIn(before, self.view.feed.gap_states)
-                self.pump()
-                # No cascade of automatic cursor requests from a leading gap.
-                self.assertFalse(self.view.feed.autoload_gap())
-                new = replace(self.posts[0], uri=self.posts[0].uri + "-newest")
-                Window.show_feed_update(self.window, "following", Page((new,), "head"))
-                self.assertTrue(settle(self.window, 350, lambda: self.view.arrival_tick is None))
-                self.assertLessEqual(self.view.scroll.get_vadjustment().get_value(), 1)
-                self.assertEqual(self.view.interaction.capture().key, new.uri)
-                if not leading_gap:
-                    self.assertEqual(self.view.reading_marker, place.key)
-                    self.assertTrue(self.window.interactions.undo())
-                    self.pump()
-                    restored = self.view.interaction.capture()
-                    self.assertEqual(restored.key, place.key)
-                    self.assertAlmostEqual(restored.offset, place.offset, delta=3)
-                    marker_row = next(
-                        row
-                        for row in self.view.rows
-                        if getattr(row._value, "uri", None) == place.key
-                    )
-                    self.assertTrue(marker_row.reading_marker.get_visible())
-                    self.view.set_posts([new])
-                    self.assertIsNone(self.view.reading_marker)
+        before = self.posts[0].uri
+        pager = Pager(
+            list(self.posts),
+            "tail",
+            page_starts={before: None if known_head else "older-page"},
+            gaps={before: "between"} if leading_gap else {},
+        )
+        self.window.pagers = {"following": pager}
+        self.window.feed_views = {"following": self.view}
+        self.window.feed_id = "following"
+        self.window.auto_feeds = set()
+        self.window.refresh = lambda: Window.refresh(self.window)
+        self.window.feed_view = lambda: self.view
+        self.window.load_feed = Mock()
+        self.view.feed = FeedCoordination(self.window, self.view, "following")
+        self.view.reading = ReadingSession(self.window, self.view, "following")
+        if leading_gap:
+            self.view.feed.gap_states[before] = FeedGap(before, "between", busy=True)
+        self.view.set_posts(pager.projected(self.view.feed.gap_states))
+        self.pump()
+        adjustment = self.view.scroll.get_vadjustment()
+        if not leading_gap:
+            adjustment.set_value(adjustment.get_lower() + adjustment.get_page_size())
+            self.pump()
+            self.assertFalse(self.view.interaction.at_top())
+        place = self.view.interaction.capture()
+        self.assertIsNotNone(place)
+        pending = Mock()
+        self.window.page_requests["feed:following"] = pending
+        self.assertTrue(self.window.interactions.top())
+        pending.cancel.assert_called_once()
+        self.window.load_feed.assert_called_once_with("following", reset=True)
+        self.assertNotIn(before, self.view.feed.gap_states)
+        self.pump()
+        # No cascade of automatic cursor requests from a leading gap.
+        self.assertFalse(self.view.feed.autoload_gap())
+        if not leading_gap:
+            self.assertFalse(self.view.interaction.at_top())
+            self.assertEqual(self.view.interaction.capture().key, place.key)
+        new = replace(self.posts[0], uri=self.posts[0].uri + "-newest")
+        Window.show_feed_update(self.window, "following", Page((new,), "head"))
+        self.assertTrue(settle(self.window, 350, lambda: self.view.arrival_tick is None))
+        self.assertLessEqual(adjustment.get_value(), 1)
+        self.assertEqual(self.view.interaction.capture().key, new.uri)
+        if not leading_gap:
+            self.assertEqual(self.view.reading_marker, place.key)
+            self.assertTrue(self.window.interactions.undo())
+            self.pump()
+            restored = self.view.interaction.capture()
+            self.assertEqual(restored.key, place.key)
+            self.assertAlmostEqual(restored.offset, place.offset, delta=3)
+            marker_row = next(
+                row for row in self.view.rows if getattr(row._value, "uri", None) == place.key
+            )
+            self.assertTrue(marker_row.reading_marker.get_visible())
+            self.view.set_posts([new])
+            self.assertIsNone(self.view.reading_marker)
 
     def test_stale_undo_toast_cannot_execute_a_newer_action(self):
         calls = []

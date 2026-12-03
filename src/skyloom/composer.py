@@ -35,6 +35,7 @@ class Composer(Adw.Dialog):
         self.video_publish = None
         self.ready = False
         self.closed = False
+        self.saving_close = False
         self.save_timer = None
         self.revision = 0
         self.toolbar = Adw.ToolbarView()
@@ -86,10 +87,12 @@ class Composer(Adw.Dialog):
         self.add = button(
             "insert-image-symbolic", "Attach JPEG or PNG image", self.choose_image, "Add image"
         )
+        self.add.set_sensitive(False)
         footer.append(self.add)
         self.add_video = button(
             "camera-video-symbolic", "Attach an MP4 video", self.choose_video, "Add video"
         )
+        self.add_video.set_sensitive(False)
         footer.append(self.add_video)
         self.count = label("", "dim-label", hexpand=True, xalign=1)
         content.append(footer)
@@ -104,7 +107,9 @@ class Composer(Adw.Dialog):
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", self.key_pressed)
         self.add_controller(key)
-        self.window.worker.submit(window.service.draft_get(self.key), self.loaded, self.load_error)
+        self.load_request = self.window.worker.submit(
+            window.service.draft_get(self.key), self.loaded, self.load_error
+        )
 
     def key_pressed(self, _controller, keyval, _code, state):
         if (binding := match(keyval, state, "composer")) and binding.command == "publish":
@@ -127,11 +132,33 @@ class Composer(Adw.Dialog):
         return validate(self.text(), self.attachments, self.video)
 
     def loaded(self, saved):
+        self.load_request = None
         if not self.alive():
             return
-        if saved.get("reply") or saved.get("quote"):
-            self.reply = post_restore(saved["reply"]) if saved.get("reply") else None
-            self.quote = post_restore(saved["quote"]) if saved.get("quote") else None
+        try:
+            text = saved.get("text", "")
+            attachments = [Attachment(**x) for x in saved.get("attachments", [])]
+            video = VideoAttachment(**saved["video"]) if saved.get("video") else None
+            reply = post_restore(saved["reply"]) if saved.get("reply") else None
+            quote = post_restore(saved["quote"]) if saved.get("quote") else None
+            media = [*attachments, video] if video else attachments
+            if not isinstance(text, str) or any(
+                not isinstance(item.path, str) or not isinstance(item.alt, str) for item in media
+            ):
+                raise TypeError
+            if video and not isinstance(video.duration, (int, float)):
+                raise TypeError
+            if any(
+                not isinstance(post.author.name, str) or not isinstance(post.text, str)
+                for post in (reply, quote)
+                if post
+            ):
+                raise TypeError
+        except AttributeError, KeyError, TypeError, ValueError, RecursionError:
+            self.load_error("The saved draft could not be read.")
+            return
+        if reply or quote:
+            self.reply, self.quote = reply, quote
             while child := self.context_label.get_first_child():
                 self.context_label.remove(child)
             p = self.reply or self.quote
@@ -140,22 +167,20 @@ class Composer(Adw.Dialog):
             )
             self.context_label.append(label(p.text[:200], "dim-label", lines=3))
             self.set_title("Reply" if self.reply else "Quote post")
-        self.buffer.set_text(saved.get("text", ""))
-        self.attachments = [Attachment(**x) for x in saved.get("attachments", [])]
-        self.video = VideoAttachment(**saved["video"]) if saved.get("video") else None
+        self.buffer.set_text(text)
+        self.attachments = attachments
+        self.video = video
         self.ready = True
         self.editor.set_editable(True)
         self.render_attachments()
-        self.changed()
+        self.update_controls()
         self.editor.grab_focus()
 
     def load_error(self, msg):
-        self.ready = True
+        self.load_request = None
+        if not self.alive():
+            return
         self.feedback.set_label("Couldn’t restore the draft. " + msg)
-        self.editor.set_editable(False)
-        self.add.set_sensitive(False)
-        self.add_video.set_sensitive(False)
-        self.send_button.set_sensitive(False)
 
     def snapshot(self):
         if not self.text().strip() and not self.attachments and self.video is None:
@@ -169,9 +194,15 @@ class Composer(Adw.Dialog):
         }
 
     def changed(self, *_args):
-        if not self.ready or self.closed:
+        if not self.ready or not self.alive() or self.saving_close:
             return
         self.revision += 1
+        self.update_controls()
+        if self.save_timer:
+            GLib.source_remove(self.save_timer)
+        self.save_timer = GLib.timeout_add(450, self.autosave)
+
+    def update_controls(self):
         n, size = counts(self.text())
         self.count.set_label(f"{300 - n} characters · {size}/3000 bytes")
         error = self.validation()
@@ -186,14 +217,12 @@ class Composer(Adw.Dialog):
         self.add_video.set_sensitive(
             not self.attachments and self.video is None and not self.sending and not self.preparing
         )
-        if self.save_timer:
-            GLib.source_remove(self.save_timer)
-        self.save_timer = GLib.timeout_add(450, self.autosave)
 
     def update_send_sensitivity(self):
         self.send_button.set_sensitive(
             self.ready
-            and not self.closed
+            and self.alive()
+            and not self.saving_close
             and not self.window.read_only
             and not self.sending
             and not self.preparing
@@ -202,22 +231,31 @@ class Composer(Adw.Dialog):
 
     def autosave(self):
         self.save_timer = None
+        if not self.ready or not self.alive() or self.saving_close:
+            return False
+
+        def failed(msg):
+            if self.alive() and not self.saving_close:
+                self.feedback.set_label("Draft not saved. " + msg)
+
         self.window.worker.submit(
             self.window.service.draft_save(self.key, self.snapshot()),
-            error=lambda msg: self.feedback.set_label("Draft not saved. " + msg),
+            error=failed,
         )
         return False
 
     def choose_image(self):
-        service = self.window.service
-        account = service.account
         if (
-            self.closed
-            or account is None
-            or getattr(self, "video", None) is not None
-            or getattr(self, "preparing", False)
+            not self.ready
+            or not self.alive()
+            or self.saving_close
+            or self.sending
+            or self.video is not None
+            or self.preparing
+            or len(self.attachments) >= 4
         ):
             return
+        service, account = self.window.service, self.account
         storage = service.storage
         token = storage.token(account.did)
         chooser = Gtk.FileDialog(title="Choose an image")
@@ -234,20 +272,20 @@ class Composer(Adw.Dialog):
             except GLib.Error:
                 return
             if (
-                self.closed
-                or service.account is not account
+                not self.alive()
+                or self.saving_close
+                or self.sending
                 or not file
                 or not file.get_path()
-                or getattr(self, "video", None) is not None
-                or getattr(self, "preparing", False)
+                or self.video is not None
+                or self.preparing
                 or len(self.attachments) >= 4
             ):
                 return
             self.preparing = True
             self.add.set_sensitive(False)
-            if hasattr(self, "add_video"):
-                self.add_video.set_sensitive(False)
-                self.update_send_sensitivity()
+            self.add_video.set_sensitive(False)
+            self.update_send_sensitivity()
 
             async def make():
                 return await asyncio.to_thread(
@@ -255,18 +293,19 @@ class Composer(Adw.Dialog):
                 )
 
             def ready(path):
-                if path is not None and not self.closed and service.account is account:
+                if self.alive():
                     self.preparing = False
-                    self.attachments.append(Attachment(path, ""))
-                    self.render_attachments()
-                    self.changed()
+                    if path is not None:
+                        self.attachments.append(Attachment(path, ""))
+                        self.render_attachments()
+                        self.changed()
+                    else:
+                        self.update_controls()
 
             def failed(msg):
-                if not self.closed and service.account is account:
+                if self.alive():
                     self.preparing = False
-                    self.add.set_sensitive(True)
-                    if hasattr(self, "add_video"):
-                        self.changed()
+                    self.update_controls()
                     self.feedback.set_label(msg)
 
             self.window.worker.submit(make(), ready, failed)
@@ -274,7 +313,15 @@ class Composer(Adw.Dialog):
         chooser.open(self.window, None, picked)
 
     def choose_video(self):
-        if not self.alive() or self.preparing or self.attachments or self.video is not None:
+        if (
+            not self.ready
+            or not self.alive()
+            or self.saving_close
+            or self.sending
+            or self.preparing
+            or self.attachments
+            or self.video is not None
+        ):
             return
         service, account = self.window.service, self.account
         storage, token = service.storage, service.storage.token(account.did)
@@ -292,6 +339,8 @@ class Composer(Adw.Dialog):
                 return
             if (
                 not self.alive()
+                or self.saving_close
+                or self.sending
                 or not file
                 or not file.get_path()
                 or self.attachments
@@ -378,13 +427,17 @@ class Composer(Adw.Dialog):
             group.append(Adw.Clamp(maximum_size=200, tightening_threshold=160, child=preview))
 
             def loaded(pix, pic=preview):
-                if not self.closed:
+                if self.alive():
                     pic.set_paintable(pix)
+
+            def failed(msg):
+                if self.alive():
+                    self.feedback.set_label("Preview unavailable. " + msg)
 
             self.window.worker.submit(
                 self.window.images.get(attachment.path, local=True),
                 loaded,
-                lambda msg: self.feedback.set_label("Preview unavailable. " + msg),
+                failed,
             )
             alt = Gtk.Entry(
                 placeholder_text="Describe what matters in this image",
@@ -418,7 +471,9 @@ class Composer(Adw.Dialog):
 
     def send(self):
         if (
-            not self.alive()
+            not self.ready
+            or not self.alive()
+            or self.saving_close
             or self.preparing
             or self.sending
             or self.window.read_only
@@ -523,20 +578,23 @@ class Composer(Adw.Dialog):
         self.cancel_button.set_sensitive(sensitive)
 
     def close_attempt(self, *_args):
+        if self.closed:
+            return
+        if not self.alive() or not self.ready:
+            self.force_close()
+            return
+        if self.saving_close:
+            return
         if self.sending:
             if self.video_publish and self.video_publish.cancel():
                 self.publish_cancel_button("Cancel upload", False)
                 self.feedback.set_label("Cancelling video publishing…")
             return
-        if not self.ready:
-            self.force_close()
-            return
         if not self.text().strip() and not self.attachments and self.video is None:
-            self.window.worker.submit(
-                self.window.service.draft_save(self.key, {}),
-                lambda _: self.force_close(),
-                lambda msg: self.feedback.set_label(msg),
-            )
+            if self.revision:
+                self.save_and_close({})
+            else:
+                self.force_close()
             return
         alert = Adw.AlertDialog(
             heading="Keep this draft?",
@@ -550,33 +608,43 @@ class Composer(Adw.Dialog):
         alert.set_close_response("cancel")
 
         def response(_a, value):
-            if value == "cancel":
-                return
-            if self.save_timer:
-                GLib.source_remove(self.save_timer)
-                self.save_timer = None
-            self.set_sensitive(False)
-            snapshot = self.snapshot() if value == "keep" else {}
-
-            def saved(_):
-                self.force_close()
-
-            def failed(msg):
-                self.set_sensitive(True)
-                self.feedback.set_label(msg)
-
-            self.window.worker.submit(
-                self.window.service.draft_save(self.key, snapshot), saved, failed
-            )
+            if value in ("keep", "discard"):
+                self.save_and_close(self.snapshot() if value == "keep" else {})
 
         alert.connect("response", response)
         alert.present(self.window)
 
+    def save_and_close(self, snapshot):
+        if not self.ready or not self.alive() or self.saving_close:
+            return
+        self.saving_close = True
+        if self.save_timer:
+            GLib.source_remove(self.save_timer)
+            self.save_timer = None
+        self.set_sensitive(False)
+
+        def saved(_):
+            if not self.closed:
+                self.force_close()
+
+        def failed(msg):
+            if self.alive():
+                self.saving_close = False
+                self.set_sensitive(True)
+                self.update_controls()
+                self.feedback.set_label(msg)
+
+        self.window.worker.submit(self.window.service.draft_save(self.key, snapshot), saved, failed)
+
     def on_closed(self, *_args):
         self.closed = True
+        if self.load_request is not None:
+            self.load_request.cancel()
+            self.load_request = None
         if self.prepare_cancel is not None:
             self.prepare_cancel.set()
         if self.save_timer:
             GLib.source_remove(self.save_timer)
             self.save_timer = None
-        self.window.composer = None
+        if self.window.composer is self:
+            self.window.composer = None

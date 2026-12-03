@@ -4,11 +4,12 @@ import asyncio
 import base64
 import hashlib
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -147,7 +148,9 @@ class Contract(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(
                 self.fail_response[1],
                 json={
-                    "error": "TestFailure",
+                    "error": self.fail_response[2]
+                    if len(self.fail_response) > 2
+                    else "TestFailure",
                     "message": "Sensitive exception body must not reach UI",
                 },
                 headers={"retry-after": "60"},
@@ -574,8 +577,82 @@ class Contract(unittest.IsolatedAsyncioTestCase):
             await self.service.delete_post(post)
         self.assertEqual(len(self.requests), count + 2)
         self.assertFalse((await self.service.cached_post(URI)).unavailable)
-        self.fail_response = ("com.atproto.repo.getRecord", 404)
+        self.fail_response = ("com.atproto.repo.getRecord", 400)
+        with self.assertRaises(AtProtocolError):
+            await self.service.delete_post(post)
+        self.assertFalse((await self.service.cached_post(URI)).unavailable)
+        self.fail_response = ("com.atproto.repo.getRecord", 400, "RecordNotFound")
+        count = len(self.requests)
         self.assertTrue((await self.service.delete_post(post)).unavailable)
+        self.assertEqual(len(self.requests), count + 1)
+
+    async def test_delete_post_stays_confirmed_if_cache_scrubbing_fails(self):
+        await self.login()
+        page = await self.service.feed()
+        post = page.posts[0]
+        storage = self.service.storage
+        with (
+            patch.object(storage, "_scrub_deleted", side_effect=sqlite3.OperationalError),
+            self.assertLogs("skyloom.storage", "WARNING"),
+        ):
+            result = await self.service.delete_post(post)
+        self.assertTrue(result.unavailable)
+
+        # A new Storage instance has no in-memory deletion state and the cached
+        # payload has not been scrubbed. Every read still uses the durable marker.
+        fresh = Storage(storage.base)
+        self.assertTrue(fresh.cached(DID, "following").posts[0].unavailable)
+        self.assertTrue(fresh.cached_page(DID, "following", None).posts[0].unavailable)
+        self.assertTrue(fresh.cached_state(DID, "following").pager.posts[0].unavailable)
+        self.assertTrue(fresh.cached_post(DID, URI).unavailable)
+        self.assertTrue(fresh.reconcile_page(DID, page).posts[0].unavailable)
+
+        count = len(self.requests)
+        self.assertTrue((await self.service.delete_post(post)).unavailable)
+        self.assertEqual(len(self.requests), count)
+
+    async def test_failed_tombstone_insert_recovers_on_a_local_read(self):
+        await self.login()
+        post = (await self.service.feed()).posts[0]
+        storage = self.service.storage
+        with storage.connect(DID) as db:
+            db.execute("""
+                CREATE TRIGGER fail_tombstone BEFORE INSERT ON deleted_posts
+                BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END
+                """)
+        with self.assertLogs("skyloom.storage", "WARNING"):
+            self.assertTrue((await self.service.delete_post(post)).unavailable)
+        self.assertTrue(storage.cached_post(DID, URI).unavailable)
+        with storage.connect(DID) as db:
+            db.execute("DROP TRIGGER fail_tombstone")
+        storage._next_deletion_flush[DID] = 0
+        count = len(self.requests)
+        self.assertTrue((await self.service.cached_post(URI)).unavailable)
+        self.assertEqual(len(self.requests), count)
+        self.assertTrue(Storage(storage.base).cached_post(DID, URI).unavailable)
+
+    async def test_deleted_content_scrub_continues_past_malformed_cache_rows(self):
+        await self.login()
+        page = await self.service.feed()
+        post = page.posts[0]
+        quote = replace(post, uri=URI + "-quote", quote=post)
+        outer = replace(post, uri=URI + "-outer", quote=quote)
+        storage = self.service.storage
+        with storage.connect(DID) as db:
+            db.execute(
+                "INSERT INTO feed_posts VALUES (?, ?, ?, ?)",
+                ("broken", URI, "{" + URI, time.time()),
+            )
+        storage.cache(DID, "quoted", replace(page, posts=(outer,)))
+        storage.put(DID, "feed:legacy", {"posts": [None, asdict(outer)]})
+        self.assertTrue((await self.service.delete_post(post)).unavailable)
+        with storage.connect(DID) as db:
+            raw = db.execute(
+                "SELECT value FROM feed_posts WHERE feed='quoted' AND uri=?", (outer.uri,)
+            ).fetchone()[0]
+        self.assertEqual(json.loads(raw)["quote"]["quote"]["text"], "")
+        legacy = storage.get(DID, "feed:legacy")["posts"]
+        self.assertEqual(legacy[1]["quote"]["quote"]["text"], "")
 
     async def test_unknown_mutation_cannot_fall_through_to_repost(self):
         await self.login()
@@ -893,6 +970,25 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(own.images[0].alt, "Invented image description")
         self.assertEqual(own.facets[0]["features"][0]["did"], DID)
 
+    async def test_post_image_read_is_bounded_before_upload(self):
+        from io import BytesIO
+
+        await self.login()
+        path = "invented-prepared.png"
+        source = BytesIO(b"\x89PNG" + b"x" * 1_000_000)
+        self.requests.clear()
+        with (
+            patch("skyloom.service.Path") as image,
+            patch.object(source, "read", wraps=source.read) as read,
+            self.assertRaisesRegex(UserError, "larger than 1 MB"),
+        ):
+            image.return_value.open.return_value = source
+            await self.service.send("Invented oversized image", (Attachment(path, "Image"),))
+        image.assert_called_once_with(path)
+        image.return_value.open.assert_called_once_with("rb")
+        read.assert_called_once_with(1_000_001)
+        self.assertEqual(self.requests, [])
+
     async def test_failed_seen_marker_keeps_previous_cutoff_and_newer_seen_cannot_regress(self):
         await self.login()
         await self.service.mark_seen("2026-11-14T10:00:00Z")
@@ -907,6 +1003,63 @@ class Contract(unittest.IsolatedAsyncioTestCase):
 
 
 class CooldownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_procedure_redirects_cannot_leave_origin(self):
+        for status in (301, 302, 303, 307, 308):
+            for location in ("https://other.invalid/end", "https://pds.invalid:8443/end"):
+                with self.subTest(status=status, location=location):
+                    calls = []
+
+                    def handler(request, status=status, location=location, calls=calls):
+                        calls.append(request)
+                        if request.url.path == "/start":
+                            return httpx.Response(status, headers={"Location": "/middle"})
+                        if request.url.path == "/middle":
+                            return httpx.Response(307, headers={"Location": location})
+                        return httpx.Response(200, json={"ok": True})
+
+                    request = Request(transport=httpx.MockTransport(handler))
+                    try:
+                        with self.assertRaisesRegex(UserError, "redirected.*different origin"):
+                            await request.post(
+                                "https://pds.invalid/start", json={"fixture": "body"}
+                            )
+                        self.assertEqual([r.url.path for r in calls], ["/start", "/middle"])
+                    finally:
+                        await request.close()
+
+    async def test_cloned_request_keeps_hooks_timeout_and_cross_origin_reads(self):
+        urls, requests = [], []
+
+        async def installed_hook(request):
+            urls.append(request.url)
+
+        def handler(request):
+            requests.append(request)
+            if request.url.host == "pds.invalid":
+                return httpx.Response(307, headers={"Location": "https://other.invalid/end"})
+            return httpx.Response(200, json={"ok": True})
+
+        original = Request(
+            timeout=12,
+            event_hooks={"request": [installed_hook]},
+            transport=httpx.MockTransport(handler),
+        )
+        clone = original.clone()
+        try:
+            await clone.get(
+                "https://pds.invalid/start", headers={"Authorization": "Bearer fixture"}
+            )
+            self.assertEqual(urls, [request.url for request in requests])
+            self.assertEqual([r.url.host for r in requests], ["pds.invalid", "other.invalid"])
+            self.assertEqual([r.extensions["timeout"]["read"] for r in requests], [12, 12])
+            self.assertNotIn("Authorization", requests[-1].headers)
+            with self.assertRaisesRegex(UserError, "redirected.*different origin"):
+                await clone.post("https://pds.invalid/start", json={"fixture": "body"})
+            self.assertEqual(len(requests), 3)
+        finally:
+            await clone.close()
+            await original.close()
+
     async def test_redirects_cannot_send_signin_body_over_http(self):
         for status in (301, 302, 303, 307, 308):
             calls = []
@@ -934,7 +1087,7 @@ class CooldownTests(unittest.IsolatedAsyncioTestCase):
         def handler(request):
             calls.append(request)
             if request.url.path == "/start":
-                return httpx.Response(307, headers={"Location": "https://pds.invalid/end"})
+                return httpx.Response(307, headers={"Location": "https://pds.invalid:443/end"})
             return httpx.Response(200, json={"ok": True})
 
         request = Request(transport=httpx.MockTransport(handler))

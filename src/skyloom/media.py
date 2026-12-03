@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import os
+import tempfile
 import threading
 import weakref
 from collections import OrderedDict
@@ -107,8 +108,18 @@ def prepare(path, directory):
         raise UserError("This image remains larger than 1 MB. Resize it and try again.")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     target = directory / (hashlib.sha256(payload).hexdigest() + suffix)
-    target.write_bytes(payload)
-    os.chmod(target, 0o600)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".image-", delete=False) as file:
+            temporary = Path(file.name)
+            os.fchmod(file.fileno(), 0o600)
+            file.write(payload)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return str(target)
 
 

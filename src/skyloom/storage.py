@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -27,6 +28,8 @@ from .domain import (
 )
 from .feed_state import Bookmark
 from .image_cache import ImageCache
+
+logger = logging.getLogger(__name__)
 
 
 def post_restore(d):
@@ -69,6 +72,8 @@ class Storage:
         self._initialized = set()
         self._windows = OrderedDict()
         self._bookmark_changes = OrderedDict()
+        self._pending_deletions = {}
+        self._next_deletion_flush = {}
 
     def _io_lock(self, account):
         with self._state_lock:
@@ -168,8 +173,9 @@ class Storage:
             (SELECT rowid FROM state WHERE key LIKE 'feed:%' ORDER BY rowid DESC LIMIT 12)""")
 
     def reconcile_page(self, account, page):
+        self._retry_deletions(account)
         with self.connect(account) as db:
-            deleted = {row[0] for row in db.execute("SELECT uri FROM deleted_posts")}
+            deleted = self._deleted_uris(db, account)
         changes = self._bookmark_overrides(account)
         posts = tuple(
             reconcile_bookmarks(reconcile_deleted(p, deleted), changes) for p in page.posts
@@ -178,30 +184,83 @@ class Storage:
 
         return replace(page, posts=posts)
 
+    def _deleted_uris(self, db, account):
+        pending = self._pending_deletions.get(account, ())
+        return {row[0] for row in db.execute("SELECT uri FROM deleted_posts")}.union(pending)
+
     def delete_post(self, account, uri):
-        with self.connect(account) as db:
-            db.execute("INSERT OR IGNORE INTO deleted_posts VALUES (?)", (uri,))
-            for rowid, raw in db.execute("SELECT rowid,value FROM feed_posts").fetchall():
-                post = post_restore(json.loads(raw))
-                updated = reconcile_deleted(post, {uri})
-                if updated != post:
-                    db.execute(
-                        "UPDATE feed_posts SET value=? WHERE rowid=?",
-                        (json.dumps(asdict(updated)), rowid),
+        with self._io_lock(account):
+            self._pending_deletions.setdefault(account, set()).add(uri)
+            self._forget_windows(account)
+            self._retry_deletions(account, force=True)
+
+    def _retry_deletions(self, account, *, force=False):
+        with self._io_lock(account):
+            pending = self._pending_deletions.get(account)
+            if not pending or (
+                not force and time.monotonic() < self._next_deletion_flush.get(account, 0)
+            ):
+                return
+            try:
+                # Commit the tombstones before rewriting derived cache entries.
+                with self.connect(account) as db:
+                    db.executemany(
+                        "INSERT OR IGNORE INTO deleted_posts VALUES (?)",
+                        ((uri,) for uri in pending),
                     )
+                self._scrub_deleted(account, pending)
+            except OSError, sqlite3.Error:
+                self._next_deletion_flush[account] = time.monotonic() + 30
+                logger.warning("Could not update cached copies of deleted posts")
+            else:
+                self._pending_deletions.pop(account)
+                self._next_deletion_flush.pop(account, None)
+
+    def _scrub_deleted(self, account, deleted):
+        def scrub(payload):
+            try:
+                post = post_restore(payload)
+                updated = reconcile_deleted(post, deleted)
+                return asdict(updated) if updated != post else payload
+            except ValueError, TypeError, KeyError, AttributeError, RecursionError:
+                # Leave unsupported cache records alone and continue with the remaining rows.
+                return payload
+
+        with self.connect(account) as db:
+            db.execute("PRAGMA secure_delete=ON")
+            for uri in deleted:
+                rows = db.execute(
+                    "SELECT rowid,value FROM feed_posts WHERE instr(value, ?) > 0", (uri,)
+                )
+                for rowid, raw in rows.fetchall():
+                    try:
+                        payload = json.loads(raw)
+                    except ValueError, RecursionError:
+                        continue
+                    updated = scrub(payload)
+                    if updated is not payload:
+                        db.execute(
+                            "UPDATE feed_posts SET value=? WHERE rowid=?",
+                            (json.dumps(updated), rowid),
+                        )
             for key, raw in db.execute(
                 "SELECT key,value FROM state WHERE key LIKE 'feed:%'"
             ).fetchall():
-                value = json.loads(raw)
+                try:
+                    value = json.loads(raw)
+                except ValueError, RecursionError:
+                    continue
                 posts = value.get("posts") if isinstance(value, dict) else value
-                if isinstance(posts, list):
-                    updated = [asdict(reconcile_deleted(post_restore(p), {uri})) for p in posts]
-                    if isinstance(value, dict):
-                        value["posts"] = updated
-                    else:
-                        value = updated
-                    db.execute("UPDATE state SET value=? WHERE key=?", (json.dumps(value), key))
-        self._forget_windows(account)
+                if not isinstance(posts, list):
+                    continue
+                updated = [scrub(p) for p in posts]
+                if all(a is b for a, b in zip(posts, updated, strict=True)):
+                    continue
+                if isinstance(value, dict):
+                    value["posts"] = updated
+                else:
+                    value = updated
+                db.execute("UPDATE state SET value=? WHERE key=?", (json.dumps(value), key))
 
     def _bookmark_overrides(self, account):
         now = time.monotonic()
@@ -250,10 +309,10 @@ class Storage:
                         )
         self._forget_windows(account)
 
-    def _archive(self, db, feed, posts, *, checkpoint=False, overwrite=True):
+    def _archive(self, db, account, feed, posts, *, checkpoint=False, overwrite=True):
         now = time.time()
         values = {}
-        deleted = {row[0] for row in db.execute("SELECT uri FROM deleted_posts")}
+        deleted = self._deleted_uris(db, account)
         for post in posts:
             current = reconcile_deleted(post, deleted)
             visited = set()
@@ -328,7 +387,7 @@ class Storage:
         row = db.execute("SELECT value FROM feed_bookmarks WHERE feed=?", (feed,)).fetchone()
         return Bookmark.parse(json.loads(row[0]) if row else value.get("bookmark"))
 
-    def _records(self, db, feed, uris):
+    def _records(self, db, feed, uris, deleted):
         posts = []
         for uri in uris:
             row = db.execute(
@@ -336,25 +395,27 @@ class Storage:
             ).fetchone()
             if row is None:
                 return None
-            posts.append(post_restore(json.loads(row[0])))
+            posts.append(reconcile_deleted(post_restore(json.loads(row[0])), deleted))
         return posts
 
-    def _head_page(self, db, feed, value):
+    def _head_page(self, db, feed, value, deleted):
         if "head" in value:
             head = value["head"]
-            posts = self._records(db, feed, head.get("uris", ()))
+            posts = self._records(db, feed, head.get("uris", ()), deleted)
             return Page(
                 tuple(posts or ()), head.get("cursor") if posts is not None else None, cached=True
             )
         # Legacy full payloads remain readable; new snapshots keep URI references only.
         return Page(
-            tuple(post_restore(p) for p in value.get("posts", ())), value.get("cursor"), cached=True
+            tuple(reconcile_deleted(post_restore(p), deleted) for p in value.get("posts", ())),
+            value.get("cursor"),
+            cached=True,
         )
 
-    def _migrate_feed(self, db, feed, value):
+    def _migrate_feed(self, db, account, feed, value):
         if "posts" in value:
             posts = tuple(post_restore(p) for p in value.pop("posts"))
-            self._archive(db, feed, posts, checkpoint=True, overwrite=False)
+            self._archive(db, account, feed, posts, checkpoint=True, overwrite=False)
             value["head"] = {"uris": [p.uri for p in posts], "cursor": value.pop("cursor", None)}
         if "bookmark" in value:
             self._save_bookmark(db, feed, Bookmark.parse(value.pop("bookmark")))
@@ -364,7 +425,7 @@ class Storage:
     def cache(self, account, feed, page, cursor=None):
         page = self.reconcile_page(account, page)
         with self.connect(account) as db:
-            self._archive(db, feed, page.posts)
+            self._archive(db, account, feed, page.posts)
             db.execute(
                 "INSERT OR REPLACE INTO feed_pages VALUES (?,?,?,?)",
                 (
@@ -376,7 +437,7 @@ class Storage:
             )
             if cursor is None:
                 value = self._feed_value(db, feed)
-                self._migrate_feed(db, feed, value)
+                self._migrate_feed(db, account, feed, value)
                 value["head"] = {"uris": [p.uri for p in page.posts], "cursor": page.cursor}
                 self._write_feed(db, feed, value)
             self._cleanup(db, account)
@@ -395,13 +456,13 @@ class Storage:
         with self.connect(account) as db:
             value = self._feed_value(db, feed)
             original = value.copy()
-            self._migrate_feed(db, feed, value)
+            self._migrate_feed(db, account, feed, value)
             previous = self._windows.get((account, feed))
             # Immutable DTO equality detects actual content changes without JSON encoding.
             known = {p.uri: p for p in previous or ()}
             changed = [p for p in posts if known.get(p.uri) != p]
             if changed:
-                self._archive(db, feed, changed, checkpoint=True)
+                self._archive(db, account, feed, changed, checkpoint=True)
             old_uris = set(value.get("window", {}).get("uris", ()))
             window = {
                 "uris": [p.uri for p in posts],
@@ -428,6 +489,7 @@ class Storage:
         self._remember_window(account, feed, posts)
 
     def cached_page(self, account, feed, cursor):
+        self._retry_deletions(account)
         with self.connect(account) as db:
             row = db.execute(
                 "SELECT value FROM feed_pages WHERE feed=? AND cursor=?", (feed, cursor or "")
@@ -435,18 +497,22 @@ class Storage:
             if not row:
                 return None
             value = json.loads(row[0])
-            posts = self._records(db, feed, value["uris"])
+            posts = self._records(db, feed, value["uris"], self._deleted_uris(db, account))
             return (
                 Page(tuple(posts), value.get("cursor"), cached=True) if posts is not None else None
             )
 
     def cached_state(self, account, feed):
+        self._retry_deletions(account)
         with self.connect(account) as db:
             self._cleanup(db, account)
             value = self._feed_value(db, feed)
             window = value.get("window")
             bookmark = self._bookmark(db, feed, value)
-            posts = self._records(db, feed, window.get("uris", ())[:250]) if window else None
+            deleted = self._deleted_uris(db, account)
+            posts = (
+                self._records(db, feed, window.get("uris", ())[:250], deleted) if window else None
+            )
             if posts:
                 # Resolve a missing saved anchor against the full legacy window
                 # before narrowing, so an archived neighbour is not clipped away.
@@ -472,7 +538,7 @@ class Storage:
                     pager = pager.bounded(bookmark.uri if bookmark else None)
                     posts = pager.posts
             else:
-                page = self._head_page(db, feed, value)
+                page = self._head_page(db, feed, value, deleted)
                 pager = Pager()
                 pager.merge(page, reset=True)
                 posts = pager.posts
@@ -480,16 +546,21 @@ class Storage:
         return CachedFeed(pager, bookmark.resolve(posts) if bookmark else None)
 
     def cached(self, account, feed):
+        self._retry_deletions(account)
         with self.connect(account) as db:
-            return self._head_page(db, feed, self._feed_value(db, feed))
+            return self._head_page(
+                db, feed, self._feed_value(db, feed), self._deleted_uris(db, account)
+            )
 
     def cached_post(self, account, uri):
+        self._retry_deletions(account)
         with self.connect(account) as db:
+            deleted = self._deleted_uris(db, account)
             row = db.execute(
                 "SELECT value FROM feed_posts WHERE uri=? ORDER BY touched DESC LIMIT 1", (uri,)
             ).fetchone()
             if row:
-                return post_restore(json.loads(row[0]))
+                return reconcile_deleted(post_restore(json.loads(row[0])), deleted)
             rows = db.execute(
                 "SELECT value FROM state WHERE key LIKE 'feed:%' ORDER BY rowid DESC LIMIT 12"
             ).fetchall()
@@ -497,7 +568,7 @@ class Storage:
             value = json.loads(raw)
             posts = value if isinstance(value, list) else value.get("posts", ())
             if post := find_post((post_restore(p) for p in posts), uri):
-                return post
+                return reconcile_deleted(post, deleted)
         return None
 
     def drafts(self, account):
@@ -547,6 +618,8 @@ class Storage:
             for key in tuple(self._bookmark_changes):
                 if key[0] == account:
                     self._bookmark_changes.pop(key)
+            self._pending_deletions.pop(account, None)
+            self._next_deletion_flush.pop(account, None)
             self._initialized.discard(account)
             self._last_cleanup.pop(account, None)
             for suffix in ("-images", "-videos"):

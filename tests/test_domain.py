@@ -14,6 +14,7 @@ from skyloom.domain import (
     Page,
     Pager,
     Post,
+    author_from,
     feed_from,
     post_from,
     relative_time,
@@ -111,6 +112,35 @@ class RichTextTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_author_moderation_keeps_list_state_separate_from_direct_actions(self):
+        list_uri = "at://did:example:alice/app.bsky.graph.list/moderation"
+        block_uri = "at://did:example:alice/app.bsky.graph.block/direct"
+        list_view = {"uri": list_uri}
+        author = author_from(
+            {
+                "viewer": {
+                    "blockedBy": True,
+                    "blocking": list_uri,
+                    "blockingByList": list_view,
+                    "muted": True,
+                    "mutedByList": list_view,
+                }
+            }
+        )
+        self.assertTrue(author.blocked_by)
+        self.assertTrue(author.blocking_by_list)
+        self.assertTrue(author.muted_by_list)
+        self.assertTrue(author.block_active)
+        self.assertTrue(author.mute_active)
+        self.assertFalse(author.blocking)
+        self.assertFalse(author.muted)
+
+        direct = author_from(
+            {"viewer": {"blocking": block_uri, "blockingByList": list_view, "muted": True}}
+        )
+        self.assertEqual(direct.blocking, block_uri)
+        self.assertTrue(direct.muted)
+
     def test_image_dimensions_are_optional_validated_and_cached(self):
         from dataclasses import asdict
 

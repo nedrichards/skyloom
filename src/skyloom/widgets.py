@@ -11,7 +11,7 @@ from weakref import WeakSet
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
 from .bookmark_service import reconcile_bookmarks
-from .content import LabelledContent
+from .content import LabelledContent, content_revealed
 from .domain import Author, Media, Notice, Post, reconcile_deleted, relative_time, safe_url
 from .feed_state import FeedGap
 from .list_feedback import TopPeek, UpdateNotice
@@ -1523,11 +1523,11 @@ class PostRow(Gtk.Box):
         if first_avatar:
             self.author_content.prepend(self.avatar_cell)
         post_positions(self.window).bind(self)
-        if post.author.muted or post.author.blocking:
+        if post.author.mute_active or post.author.block_active:
             self.body.append(
                 label(
                     "This account is blocked."
-                    if post.author.blocking
+                    if post.author.block_active
                     else "This account is muted.",
                     "heading",
                 )
@@ -1535,7 +1535,7 @@ class PostRow(Gtk.Box):
             self.body.append(
                 button(
                     "avatar-default-symbolic",
-                    "View profile to change mute or block",
+                    "View profile",
                     lambda: self.window.profile(self.post.author.did),
                     "View profile",
                 )
@@ -1622,8 +1622,8 @@ class PostRow(Gtk.Box):
             self.post
             and self.post.parent
             and not self.post.unavailable
-            and not self.post.author.muted
-            and not self.post.author.blocking
+            and not self.post.author.mute_active
+            and not self.post.author.block_active
             and self.position_pill.get_label()
         ):
             uri, cid = self.post.parent
@@ -1634,11 +1634,11 @@ class PostRow(Gtk.Box):
                 and candidate.cid == cid
                 and candidate.text
                 and not candidate.unavailable
-                and not candidate.author.muted
-                and not candidate.author.blocking
+                and not candidate.author.mute_active
+                and not candidate.author.block_active
                 and not (
                     (candidate.labels or candidate.author.labels)
-                    and self.window.settings.get_boolean("warn-labelled-content")
+                    and not content_revealed(self.window, ("post", candidate.uri))
                 )
             ):
                 parent = (candidate.uri, candidate.author.name, candidate.text)
