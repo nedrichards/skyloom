@@ -2,7 +2,7 @@
 
 Skyloom is a personal project by Nick Richards, shared so that others can use it,
 learn from it and make it their own. Forks and adaptations are warmly welcome
-under [GPLv3 or later](LICENSE.md).
+under [GPLv3 or later](LICENSE).
 
 Thoughtful bug reports and contributions are welcome too. Development follows
 the maintainer's interests and available time, so review, support and inclusion

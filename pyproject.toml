@@ -5,7 +5,7 @@ description = "A native GNOME client for Bluesky"
 readme = "README.md"
 authors = [{name = "Nick Richards"}]
 license = "GPL-3.0-or-later"
-license-files = ["COPYING", "LICENSE.md"]
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = ["atproto==0.0.74", "regex==2026.9.29"]
 

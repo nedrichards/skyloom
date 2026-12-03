@@ -1,5 +1,15 @@
 # Validation status
 
+## GitHub licence detection — 3 December 2026
+
+The public repository API returned no detected licence. The full GPL text was
+stored as `COPYING`, while root `LICENSE.md` contained only the project's short
+scope notice. Moved the canonical full text to root `LICENSE`, where GitHub's
+licence detector looks for it, and moved the scope notice to
+`docs/LICENSING.md`. Updated project links and package licence-file metadata.
+The repository change is local; GitHub's displayed licence can only be checked
+again after this change reaches the default branch.
+
 Live-account interoperability and human accessibility/hardware acceptance remain
 open. Default-renderer performance comparisons cover one local Wayland/Vulkan
 setup. See [ROADMAP.md](ROADMAP.md) for distribution and validation follow-up.

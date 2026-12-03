@@ -10,7 +10,7 @@ Skyloom is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
-The full licence is in [COPYING](COPYING). The SPDX identifier is
+The full licence is in [LICENSE](../LICENSE). The SPDX identifier is
 `GPL-3.0-or-later`.
 
 This applies to the original application code, scripts, tests, documentation,

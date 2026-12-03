@@ -104,5 +104,6 @@ Start with [development](docs/DEVELOPMENT.md), [testing](docs/TESTING.md) and
 [the roadmap](docs/ROADMAP.md). Bug reports and forks are welcome; see
 [contributing](CONTRIBUTING.md) for the project's maintenance approach.
 
-Original code, documentation and artwork are [GPL-3.0-or-later](LICENSE.md).
-AppStream metadata is CC0-1.0; dependencies retain their own licences.
+Original code, documentation and artwork are [GPL-3.0-or-later](LICENSE).
+AppStream metadata is CC0-1.0; dependencies retain their own licences. See
+[licensing details](docs/LICENSING.md) for scope and attribution.

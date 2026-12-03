@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Put the full GPL-3.0-or-later text in the root `LICENSE` file so GitHub can
+  identify the repository licence; retain scope and attribution details in
+  `docs/LICENSING.md`.
 - Preserve unread drafts when restoration fails or the composer closes during
   loading. Replacing a prepared image also preserves the previous copy if the
   new write fails.
