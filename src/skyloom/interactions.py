@@ -146,7 +146,7 @@ class Interactions:
         enabled = {
             "preferences": self.window.get_visible_dialog() is None,
             "about": self.window.get_visible_dialog() is None,
-            "compose": ready and not modal,
+            "compose": ready and self.window.get_visible_dialog() is None,
             "manage-feeds": ready and self.window.get_visible_dialog() is None,
             "refresh": bool(view and view.refresh and not view.paging.busy and not modal),
             "top": bool(view and view.model.get_n_items() and not modal),
@@ -432,6 +432,13 @@ class Interactions:
             self.dismiss_main_menu()
             window.open_uri("https://bsky.app/settings/saved-feeds")
             return True
+        if command == "compose":
+            if window.get_visible_dialog() or window.service.account is None:
+                return False
+            # GTK may have started closing the menu before dispatching its action.
+            self.dismiss_main_menu()
+            window.compose()
+            return True
         context = self.context()
         if context == "dialog" or (context == "popup" and not self.dismiss_main_menu()):
             return False
@@ -456,9 +463,6 @@ class Interactions:
             return False
         if command in {"home", "search", "notifications", "profile", "drafts"}:
             return self.navigate(command)
-        if command == "compose":
-            window.compose()
-            return True
         if command == "back":
             return self.back()
         if command in {"focus-next", "focus-previous"}:

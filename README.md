@@ -47,7 +47,8 @@ session until cleanup succeeds.
   main menu to reorder or remove saved feeds on the website; restart Skyloom
   afterwards to reload those preferences. Native feed editing is not yet available. Open a post to read its conversation;
   Alt+Left returns to your reading position.
-- Ctrl+N composes, Ctrl+Enter publishes and Ctrl+R refreshes. Attach up to four
+- Choose New post from the main menu or press Ctrl+N to compose. Ctrl+Enter
+  publishes and Ctrl+R refreshes. Attach up to four
   JPEG/PNG images or one MP4 video, with descriptions. Videos must use H.264
   video and AAC audio, at most 10 minutes and 300 MB. Failed publishing preserves the draft;
   after a timeout, check your profile before retrying.

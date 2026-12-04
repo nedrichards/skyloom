@@ -77,6 +77,19 @@ class KeyboardTests(unittest.TestCase):
         self.view.store.set_selected(Gtk.INVALID_LIST_POSITION)
         self.pump()
 
+    def test_new_post_opens_while_menu_focus_is_closing(self):
+        from unittest.mock import patch
+
+        interaction = self.window.interactions
+        with (
+            patch.object(interaction, "context", return_value="popup"),
+            patch.object(interaction, "dismiss_main_menu", return_value=False),
+        ):
+            self.assertTrue(interaction.command("compose"))
+        with patch.object(self.window, "get_visible_dialog", return_value=object()):
+            self.assertFalse(interaction.command("compose"))
+        self.assertEqual(self.events, [("compose", {})])
+
     def test_manage_feeds_opens_while_menu_focus_is_closing(self):
         from unittest.mock import patch
 

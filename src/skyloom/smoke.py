@@ -479,7 +479,16 @@ class Smoke:
         assert restored == self.before_failure
         self.w.service.offline = False
         self.w.refresh_monitor.changed()
-        self.w.compose()
+        self.check_main_menu()
+        self.overflow_menu.popup()
+        popover = self.overflow_menu.get_popover()
+        label = self.find_text_widget(popover, "New post")
+        assert label is not None
+        item = label.get_ancestor(Gtk.Actionable)
+        assert item is not None and item.is_sensitive()
+        item.emit("clicked")
+        assert self.w.composer is not None
+        assert self.w.get_visible_dialog() == self.w.composer
         return True
 
     def composer_capture(self) -> bool:

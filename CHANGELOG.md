@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open the composer when selecting New post from the main menu.
+
 - Put the full GPL-3.0-or-later text in the root `LICENSE` file so GitHub can
   identify the repository licence; retain scope and attribution details in
   `docs/LICENSING.md`.

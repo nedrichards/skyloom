@@ -1,5 +1,15 @@
 # Validation status
 
+## New post menu — 4 December 2026
+
+The New post action opens the composer even if the main menu is already closing.
+`./scripts/check.sh` passed 440 native tests with zero skips, including the
+closing-menu regression. The offline x86_64 Flatpak built and was installed
+from the configured `skyloom-origin` remote.
+The full installed demo smoke passed. It activated the native New post
+menu item, verified that the composer became the visible dialog, and
+continued through demo publishing with invented data.
+
 ## GitHub licence detection — 3 December 2026
 
 The public repository API returned no detected licence. The full GPL text was
