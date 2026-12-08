@@ -591,23 +591,113 @@ class ContentTests(unittest.TestCase):
         self.assertFalse(gate.get_revealed())
 
     def test_labelled_quote_can_be_revealed_independently(self):
+        from skyloom.domain import post_from
         from skyloom.widgets import PostRow
 
         self.window.settings.set_boolean("warn-labelled-content", True)
+        photo = "https://images.example/quoted-photo"
+        quote = post_from(
+            {
+                "embed": {
+                    "$type": "app.bsky.embed.record#view",
+                    "record": {
+                        "$type": "app.bsky.embed.record#viewRecord",
+                        "uri": self.post.uri,
+                        "author": {"did": self.post.author.did},
+                        "value": {"text": self.post.text},
+                        "labels": [{"val": "sexual"}],
+                        "embeds": [
+                            {
+                                "$type": "app.bsky.embed.gallery#view",
+                                "items": [
+                                    {
+                                        "$type": "app.bsky.embed.gallery#viewImage",
+                                        "thumbnail": photo,
+                                        "fullsize": photo,
+                                        "alt": "A photo",
+                                    },
+                                    {"$type": "example.invalid.gallery#unsupported"},
+                                ],
+                            }
+                        ],
+                    },
+                },
+            }
+        ).quote
         outer = replace(
             self.post,
             uri="at://did:example:outer/app.bsky.feed.post/2",
             text="A quote",
             labels=(),
             images=(),
-            quote=self.post,
+            quote=quote,
         )
         row = PostRow(outer, self.window)
         self.assertIn("A quote", self.labels(row))
         self.assertNotIn(self.post.text, self.labels(row))
+        child = row.quoted_rows[0]
+        self.assertFalse(child.media_cells)
+        self.assertNotIn("Open post in Bluesky", self.labels(row))
         gate = next(iter(self.window.content_gates))
         gate.show_button.emit("clicked")
+        self.assertTrue(gate.get_revealed())
         self.assertIn(self.post.text, self.labels(row))
+        opened = []
+        self.window.view_media = opened.append
+        child.media_cells[0].viewer.emit("clicked")
+        self.assertEqual([(image.url, image.alt) for image in opened], [(photo, "A photo")])
+        fallback = next(
+            widget
+            for widget in self.walk(child)
+            if isinstance(widget, Gtk.Button) and widget.get_label() == "Open post in Bluesky"
+        )
+        links = []
+        self.window.open_uri = links.append
+        fallback.emit("clicked")
+        self.assertEqual(links, [quote.link])
+
+    def test_large_gallery_keeps_the_grid_bounded_and_opens_every_photo(self):
+        from skyloom.domain import post_from
+        from skyloom.widgets import PostRow
+
+        urls = [f"https://images.example/photo-{i}" for i in range(10)]
+        post = post_from(
+            {
+                "uri": self.post.uri,
+                "author": {"did": self.post.author.did},
+                "embed": {
+                    "$type": "app.bsky.embed.gallery#view",
+                    "items": [
+                        {
+                            "$type": "app.bsky.embed.gallery#viewImage",
+                            "thumbnail": url,
+                            "fullsize": url,
+                            "alt": f"Photo {i}",
+                            "aspectRatio": {"width": 800, "height": 600},
+                        }
+                        for i, url in enumerate(urls)
+                    ],
+                },
+            }
+        )
+        self.window.settings.set_boolean("load-images", False)
+        row = PostRow(post, self.window)
+        self.addCleanup(row.cancel)
+        self.assertEqual([image.url for image in post.images], urls)
+        self.assertEqual(len(row.media_cells), 4)
+        self.assertFalse(post.unsupported_attachment)
+        opened = []
+        self.window.view_media = lambda *args: opened.append(args)
+        view_all = next(
+            widget
+            for widget in self.walk(row)
+            if isinstance(widget, Gtk.Button) and widget.get_label() == "View all 10 photos"
+        )
+        view_all.emit("clicked")
+        row.media_cells[3].viewer.emit("clicked")
+        self.assertEqual(opened, [(post.images, 0), (post.images, 3)])
+        row.bind_post(replace(post, images=post.images[:2]))
+        self.assertIsNone(view_all.get_parent())
 
     def test_preference_reveals_existing_content_and_retains_labels(self):
         from skyloom.content import LabelledContent

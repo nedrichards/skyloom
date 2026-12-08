@@ -166,6 +166,18 @@ class ModelTests(unittest.TestCase):
         )
         self.assertEqual(p.author.name, "Unknown account")
         self.assertEqual(p.text, "hi")
+        self.assertTrue(p.unsupported_attachment)
+
+    def test_unsupported_record_is_distinct_from_a_detached_quote(self):
+        for kind, unsupported in (
+            ("app.bsky.feed.defs#generatorView", True),
+            ("app.bsky.embed.record#viewDetached", False),
+        ):
+            with self.subTest(kind=kind):
+                post = post_from({"embed": {"record": {"$type": kind}}})
+                self.assertEqual(post.unsupported_attachment, unsupported)
+                self.assertEqual(bool(post.unavailable), not unsupported)
+                self.assertIsNone(post.quote)
 
     def test_reply_repost_labels_and_quotes(self):
         d = {

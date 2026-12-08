@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Show photo galleries in posts and quotes, with four previews and access to every photo in the image viewer.
+- Explain when an attachment cannot be displayed and offer to open its post in Bluesky.
+
+- Show photos and other supported attachments returned inside quoted posts, including after revealing labelled content.
+
+- Hide the insertion caret in post cards while keeping text selection and copying.
+
 - Open the composer when selecting New post from the main menu.
 
 - Put the full GPL-3.0-or-later text in the root `LICENSE` file so GitHub can

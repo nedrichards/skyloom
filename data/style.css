@@ -1,5 +1,10 @@
 /* Deliberately retain Adwaita colour, typography and focus defaults. */
 .post-body { line-height: 1.3; }
+/* Keep native selection in post cards without drawing an insertion caret. */
+.post-tile label {
+  caret-color: transparent;
+  -gtk-secondary-caret-color: transparent;
+}
 .viewer-image { background: alpha(currentColor, 0.05); }
 .home-loading { background-color: var(--window-bg-color); }
 /* Native section headers contain whole pages here, not just heading text. */

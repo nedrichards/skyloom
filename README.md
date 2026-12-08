@@ -80,9 +80,12 @@ session until cleanup succeeds.
   Multi-image posts show a compact grid. Select any thumbnail to open that
   image fitted with its own description. Use Previous and Next in the viewer
   header or the left and right arrow keys while fitted.
+  For larger galleries, **View all photos** opens the full set from the post.
+  When Skyloom cannot display an attachment, **Open post in Bluesky** opens
+  the source post in your browser.
   Labelled content is visible by default; explicit mutes and blocks remain separate.
 - Select a link, mention or hashtag in a post to open its destination in your
-  browser. Drag across the post text to select it.
+  browser. Drag across post text to select it, then press Ctrl+C to copy it.
 - Open your profile to edit its name, description and images. Select follower or
   following counts on any profile to browse people.
 - Use F1 or Ctrl+? for keyboard help. Preferences and About are in the main menu.

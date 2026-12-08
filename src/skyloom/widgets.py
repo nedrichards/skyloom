@@ -1800,8 +1800,14 @@ class PostRow(Gtk.Box):
             content.prepend(self.image_grid)
         if self.image_grid is not None:
             self.image_grid.set_visible(bool(post.images))
-        for index, media in enumerate(post.images):
-            self.add_image(media, index, len(post.images))
+        previews = post.images[:4]
+        for index, media in enumerate(previews):
+            self.add_image(media, index, len(previews))
+        if len(post.images) > len(previews):
+            title = f"View all {len(post.images)} photos"
+            gallery = button(None, title, lambda: window.view_media(post.images, 0), title)
+            gallery.set_halign(Gtk.Align.START)
+            content.append(gallery)
         if post.video:
             from .video_player import InlineVideo
 
@@ -1881,6 +1887,13 @@ class PostRow(Gtk.Box):
                 content.append(card)
         if post.unavailable:
             content.append(label(post.unavailable, "dim-label"))
+        if post.unsupported_attachment or (compact and post.quote):
+            content.append(label("Some attachments can’t be shown here.", "dim-label"))
+            if post.author.did and post.uri.startswith("at://") and post.uri.rsplit("/", 1)[-1]:
+                title = "Open post in Bluesky"
+                fallback = button(None, title, lambda: window.open_uri(post.link), title)
+                fallback.set_halign(Gtk.Align.START)
+                content.append(fallback)
         content.set_visible(any(child.get_visible() for child in list_children(content)))
         self.content.set_visible(True)
         if actions is not None:

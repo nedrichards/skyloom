@@ -82,6 +82,7 @@ class Post:
     reply_disabled: bool = False
     embedding_disabled: bool = False
     video: Video | None = None
+    unsupported_attachment: bool = False
 
     @property
     def link(self):
@@ -339,6 +340,7 @@ def deleted_post(post):
         quote=None,
         external=None,
         video=None,
+        unsupported_attachment=False,
         labels=(),
         likes=0,
         reposts=0,
@@ -429,16 +431,34 @@ def post_from(d: dict, depth=0) -> Post:
     images, quoted, external, unavailable, video = [], None, None, "", None
     kind = embed.get("$type", "")
     media = embed.get("media", embed)
-    for im in media.get("images", [])[:4]:
+    gallery = media.get("$type") == "app.bsky.embed.gallery#view"
+    image_views = (media.get("items") if gallery else media.get("images")) or ()
+    limit = 20 if gallery else 4
+    unsupported = (
+        bool(rec.get("embed") and not embed)
+        or len(d.get("embeds") or ()) > 1
+        or len(image_views) > limit
+    )
+    for im in image_views[:limit]:
+        if not isinstance(im, dict) or (
+            gallery and im.get("$type") != "app.bsky.embed.gallery#viewImage"
+        ):
+            unsupported = True
+            continue
+        thumb = safe_url(im.get("thumbnail" if gallery else "thumb") or "")
+        fullsize = safe_url(im.get("fullsize") or "")
+        if gallery and not (thumb or fullsize):
+            unsupported = True
+            continue
         ratio = im.get("aspectRatio")
         ratio = ratio if isinstance(ratio, dict) else {}
         width, height = ratio.get("width", 0), ratio.get("height", 0)
         valid = all(type(n) is int and 0 < n <= 100000 for n in (width, height))
         images.append(
             Media(
-                safe_url(im.get("thumb", "")),
-                im.get("alt", ""),
-                safe_url(im.get("fullsize", "")),
+                thumb or fullsize,
+                im.get("alt") or "",
+                fullsize,
                 width=width if valid else 0,
                 height=height if valid else 0,
             )
@@ -460,14 +480,28 @@ def post_from(d: dict, depth=0) -> Post:
             )
         else:
             unavailable = "This video is unavailable."
-    if "record" in embed and depth < 2:
+            unsupported = True
+    elif media and ("media" in embed or "record" not in embed) and not (images or external):
+        unsupported = True
+    if "record" in embed:
         q = embed["record"]
         if "record" in q:
             q = q["record"]
-        if "author" in q and "value" in q:
-            quoted = post_from({**q, "record": q["value"]}, depth + 1)
-        else:
+        if q.get("$type") in (
+            "app.bsky.embed.record#viewBlocked",
+            "app.bsky.embed.record#viewDetached",
+            "app.bsky.embed.record#viewNotFound",
+        ):
             unavailable = "Quoted post is unavailable."
+        elif depth < 2 and "author" in q and "value" in q:
+            # ViewRecord carries the hydrated view of the post's embed in an array.
+            embeds = q.get("embeds") or ()
+            quoted = post_from(
+                {**q, "record": q["value"], "embed": embeds[0] if embeds else q.get("embed")},
+                depth + 1,
+            )
+        else:
+            unsupported = True
     reply = rec.get("reply") or {}
     root = reply.get("root")
     labels = tuple(x.get("val", "labelled") for x in d.get("labels", []))
@@ -490,6 +524,7 @@ def post_from(d: dict, depth=0) -> Post:
         quote=quoted,
         external=external,
         video=video,
+        unsupported_attachment=unsupported,
         labels=labels,
         root=(root["uri"], root["cid"]) if root else None,
         unavailable=unavailable,

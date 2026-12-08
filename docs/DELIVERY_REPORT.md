@@ -1,5 +1,46 @@
 # Validation status
 
+## Photo galleries and attachment fallbacks — 8 December 2026
+
+The offline x86_64 Flatpak built and updated from `skyloom-origin`. Four
+focused tests passed against the installed modules, including a ten-photo
+gallery, recycled preview layout, and a labelled quote containing a photo and
+an unsupported item. The quote test verified the browser destination with an
+invented post. An invented gallery also round-tripped through the pinned SDK.
+The installed media smoke passed image zoom, descriptions and navigation.
+
+`./scripts/check.sh` passed lint, desktop entry and schema validation. Of
+443 native tests, 442 passed. The existing local Quote post identity assertion
+was the only failure. Live gallery responses and external browser navigation
+were not exercised.
+
+## Quoted post photos — 8 December 2026
+
+The offline x86_64 Flatpak built and updated from `skyloom-origin`. The
+installed conversation smoke passed. A native regression using an invented
+AppView response passed against both checkout and installed code. It verifies
+that revealing a labelled quote adds its photo to the card and that the
+photo button passes the expected media to the viewer.
+
+`./scripts/check.sh` passed lint, desktop entry and schema validation.
+The full 441-test run reported the existing local Quote post assertion and
+two GTK window/popover timing assertions. Both GTK tests passed in a focused
+rerun against the installed app. The reported live post was not inspected.
+
+## Post card caret — 8 December 2026
+
+The offline x86_64 Flatpak built, updated from `skyloom-origin`, and passed
+the installed conversation smoke. With the installed stylesheet, a GTK
+pixel comparison confirmed that moving the insertion point leaves card text
+visually unchanged, while selecting a range still draws a highlight.
+The native copy action placed the selected fixture text on the clipboard.
+Physical touch input was not exercised.
+
+`./scripts/check.sh` passed lint, the desktop entry and the settings schema.
+Of 441 native tests, one failed in a pre-existing local Quote post test.
+Its assertion compares the quoted post by identity with the original fixture
+after constructing the row with a replacement fixture.
+
 ## New post menu — 4 December 2026
 
 The New post action opens the composer even if the main menu is already closing.
