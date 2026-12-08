@@ -1,5 +1,14 @@
 # Validation status
 
+## Post menu dispatch regression
+
+The GTK regression activates Quote post, Copy link, Open in Bluesky / report,
+and Bookmark post from the native popover with stubbed action handlers.
+The quote assertion now checks the fixture bound to the row. The test passed
+in the full 443-test run and in a focused rerun. Four keyboard tests timed
+out waiting for window rendering or positioning in the full run. All four
+passed on focused rerun.
+
 ## Photo galleries and attachment fallbacks — 8 December 2026
 
 The offline x86_64 Flatpak built and updated from `skyloom-origin`. Four

@@ -317,6 +317,43 @@ class ContentTests(unittest.TestCase):
         quote.emit("clicked")
         self.assertEqual(quoted, [updated])
 
+    def test_post_menu_taps_dispatch_each_available_action_after_dismissal(self):
+        from skyloom.widgets import PostRow
+
+        events = []
+        self.window.compose = lambda **kwargs: events.append(("quote", kwargs["quote"]))
+        self.window.copy = lambda value: events.append(("copy", value))
+        self.window.open_uri = lambda value: events.append(("open", value))
+        self.window.bookmark = lambda value: events.append(("bookmark", value))
+        post = replace(self.post, labels=(), images=())
+        row = PostRow(post, self.window)
+        window = Adw.Window(content=row, default_width=800, default_height=500)
+        self.addCleanup(window.destroy)
+        self.addCleanup(row.cancel)
+        window.present()
+        self.assertTrue(settle(window))
+
+        for title, expected in (
+            ("Quote post", "quote"),
+            ("Copy link", "copy"),
+            ("Open in Bluesky / report", "open"),
+            ("Bookmark post", "bookmark"),
+        ):
+            with self.subTest(action=title):
+                row.menu.popup()
+                self.assertTrue(settle(window))
+                popover = row.menu.get_popover()
+                action = next(
+                    widget
+                    for widget in self.walk(popover)
+                    if isinstance(widget, Gtk.Button) and widget.get_label() == title
+                )
+                action.emit("clicked")
+                self.assertFalse(popover.get_visible())
+                self.assertEqual(events[-1][0], expected)
+                if expected == "quote":
+                    self.assertIs(events[-1][1], post)
+
     def test_post_and_quote_use_inner_padding_without_open_buttons(self):
         from skyloom.widgets import PostRow
 
