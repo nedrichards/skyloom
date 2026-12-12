@@ -26,6 +26,7 @@ from .domain import (
     deleted_post,
     feed_from,
     post_from,
+    safe_https_url,
 )
 from .errors import POST_UNAVAILABLE, UserError
 from .network import new_client
@@ -161,17 +162,7 @@ class Service(BookmarkService, ProfileService, ThreadService):
             raise
 
     async def sign_in(self, handle, app_password, pds="https://bsky.social"):
-        from urllib.parse import urlparse
-
-        u = urlparse(pds)
-        if (
-            u.scheme != "https"
-            or not u.hostname
-            or u.username
-            or u.password
-            or u.query
-            or u.fragment
-        ):
+        if not safe_https_url(pds) or "?" in pds or "#" in pds:
             raise UserError("Enter an HTTPS PDS address without credentials or query parameters.")
         async with self.lock:
             if getattr(self.client.request, "retry_at", 0) > time.monotonic():

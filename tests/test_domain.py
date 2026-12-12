@@ -106,9 +106,21 @@ class RichTextTests(unittest.TestCase):
             "file:///etc/passwd",
             "https://user:pass@example.invalid",
             "https://[malformed",
+            "https://@example.invalid",
+            "https://example.invalid:0",
+            "https://example.invalid:65536",
+            "https://example.invalid:bad",
+            "https://example.invalid\\other.invalid",
+            "https://example.invalid\n/path",
+            "https://example.invalid/%20\u202e",
+            "https://example%2einvalid",
+            None,
+            [],
         ]:
             self.assertFalse(safe_url(url))
         self.assertEqual(safe_url("https://example.invalid/path"), "https://example.invalid/path")
+        url = "http://[::1]:8080/path%20name"
+        self.assertEqual(safe_url(url), url)
 
 
 class ModelTests(unittest.TestCase):

@@ -807,6 +807,20 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UserError):
             await self.service.sign_in("x", "test", "http://insecure.invalid")
 
+    async def test_invalid_custom_servers_rejected_before_client_replacement(self):
+        original = self.service.client
+        for server in (
+            "https://@pds.invalid",
+            "https://[malformed",
+            "https://pds.invalid:bad",
+            "https://pds.invalid?",
+            "https://pds.invalid#",
+            "https://pds.invalid\n/",
+        ):
+            with self.subTest(server=server), self.assertRaisesRegex(UserError, "HTTPS"):
+                await self.service.sign_in("x", "test", server)
+            self.assertIs(self.service.client, original)
+
     async def test_moderation_success_never_depends_on_profile_read(self):
         await self.login()
         author = Author("did:example:other", "other.invalid", "Other")

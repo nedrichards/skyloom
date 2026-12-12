@@ -1,5 +1,6 @@
 """Immutable view data and defensive lexicon mapping; no GTK or network imports."""
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import quote, urlparse
@@ -377,16 +378,28 @@ def find_post(posts, uri):
     return None
 
 
+_UNSAFE_URL = re.compile(r"[\s\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
 def safe_url(value: str) -> str:
+    # Reject ambiguous input before parsing. urlparse silently strips some
+    # controls, but we pass the original string to the browser or HTTP client.
+    if not isinstance(value, str) or not value or _UNSAFE_URL.search(value):
+        return ""
     try:
         u = urlparse(value)
-        return (
-            value
-            if u.scheme in ("https", "http") and u.hostname and not u.username and not u.password
-            else ""
-        )
+        if (
+            u.scheme not in ("https", "http")
+            or not u.hostname
+            or u.username is not None
+            or "%" in u.netloc
+            or u.netloc.endswith(":")
+            or u.port == 0  # Access also validates syntax and range.
+        ):
+            return ""
     except ValueError:
         return ""
+    return value
 
 
 def safe_https_url(value: str) -> str:
