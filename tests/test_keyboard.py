@@ -696,6 +696,31 @@ class KeyboardTests(unittest.TestCase):
         dialog.close()
         self.pump()
 
+    def test_shortcuts_respect_hidden_posts_and_reply_controls(self):
+        from skyloom.domain import deleted_post
+
+        post = self.posts[0]
+        self.window.content_gates = WeakSet()
+        self.window.revealed_labels = {("post", post.uri): False}
+        command = self.window.interactions.command
+        for hidden in (
+            replace(post, author=replace(post.author, muted_by_list=True)),
+            replace(post, author=replace(post.author, blocked_by=True)),
+            deleted_post(post),
+            replace(post, labels=("sexual",)),
+        ):
+            self.view.set_posts([hidden])
+            self.view.interaction.select(0)
+            for action in ("reply", "quote", "like", "repost", "post-menu"):
+                self.assertFalse(command(action))
+        self.view.set_posts([replace(post, reply_disabled=True, embedding_disabled=True)])
+        self.view.interaction.select(0)
+        self.assertFalse(command("quote"))
+        self.assertFalse(command("reply"))
+        self.assertEqual(self.events, [])
+        self.assertTrue(command("like"))
+        self.assertEqual(self.events, [("like", post.uri)])
+
     def test_held_enter_activates_once_until_key_release(self):
         self.view.interaction.select(0)
         self.pump()

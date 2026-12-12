@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 from gi.repository import Adw, Gdk, Gio, Gtk
 
+from .content import content_revealed
 from .domain import Author, Notice, Post
 from .keyboard import MOVEMENT, REPEATABLE, match
 from .refresh import Connection, RefreshPolicy
@@ -134,6 +135,18 @@ class Interactions:
     def policy(self, key):
         return self.policies.setdefault(key, RefreshPolicy())
 
+    def post_actions_visible(self, item):
+        return (
+            isinstance(item, Post)
+            and item.unavailable != "This post was deleted."
+            and not item.author.mute_active
+            and not item.author.block_active
+            and (
+                not (item.labels or item.author.labels)
+                or content_revealed(self.window, ("post", item.uri))
+            )
+        )
+
     def update_actions(self):
         app = self.window.get_application()
         if app is None:
@@ -143,6 +156,8 @@ class Interactions:
         modal = self.context() in {"dialog", "popup"}
         selected = view.interaction.selected() if view else None
         writable = ready and not self.window.read_only and not modal
+        actionable = ready and not modal and self.post_actions_visible(selected)
+        link = not modal and bool(self.selected_link(selected))
         enabled = {
             "preferences": self.window.get_visible_dialog() is None,
             "about": self.window.get_visible_dialog() is None,
@@ -152,14 +167,14 @@ class Interactions:
             "top": bool(view and view.model.get_n_items() and not modal),
             "show-new": bool(view and view.pending_update and not self.window.get_visible_dialog()),
             "undo": self.undo_action is not None and not modal,
-            "like": writable and isinstance(selected, Post),
-            "repost": writable and isinstance(selected, Post),
-            "reply": ready and not modal and isinstance(selected, Post),
-            "quote": ready and not modal and isinstance(selected, Post),
+            "like": writable and actionable,
+            "repost": writable and actionable,
+            "reply": actionable and not selected.reply_disabled,
+            "quote": actionable and not selected.embedding_disabled,
             "open": bool(view and view.interaction.positions() and not modal),
-            "browser": bool(self.selected_link(selected)) and not modal,
-            "copy-link": bool(self.selected_link(selected)) and not modal,
-            "post-menu": isinstance(selected, Post) and not modal,
+            "browser": link,
+            "copy-link": link,
+            "post-menu": actionable,
         }
         for name, value in enabled.items():
             action = app.lookup_action(name)
@@ -502,7 +517,7 @@ class Interactions:
                 window.open_uri(link) if command == "browser" else window.copy(link)
                 return True
             return False
-        if not isinstance(item, Post):
+        if not self.post_actions_visible(item):
             return False
         if command == "post-menu":
             row = next(
@@ -513,6 +528,9 @@ class Interactions:
                 row.menu.popup()
                 return True
         if command in {"reply", "quote"}:
+            disabled = item.reply_disabled if command == "reply" else item.embedding_disabled
+            if disabled:
+                return False
             window.compose(**{command: item})
             return True
         if window.read_only:

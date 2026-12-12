@@ -153,6 +153,7 @@ class Window(Adw.ApplicationWindow):
         self.sync_parent_peeks()
 
     def sync_parent_peeks(self):
+        self.interactions.update_actions()
         for view in self.feed_views.values():
             view.sync_parent_peeks()
 
