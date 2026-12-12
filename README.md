@@ -86,6 +86,12 @@ session until cleanup succeeds.
   Labelled content is visible by default; explicit mutes and blocks remain separate.
 - Select a link, mention or hashtag in a post to open its destination in your
   browser. Drag across post text to select it, then press Ctrl+C to copy it.
+  On a link card, select **Link details** to read the full description,
+  inspect the address or copy the link without opening the website.
+- In Notifications, open a reply, mention or quote to read that post. Likes and
+  reposts lead to the affected post when available. Other events open the
+  account's profile. Hover over a post or notification time for the local date
+  and time.
 - Open your profile to edit its name, description and images. Select follower or
   following counts on any profile to browse people.
 - Use F1 or Ctrl+? for keyboard help. Preferences and About are in the main menu.

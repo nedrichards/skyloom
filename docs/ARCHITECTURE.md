@@ -30,6 +30,11 @@ original host and port through the redirect chain, including redirects that
 change the HTTP method. Repository reads recognise the named `RecordNotFound`
 error when the PDS returns HTTP 400.
 
+Browser links and custom PDS addresses pass through the same URL checks before
+launch or client replacement. The PDS also requires HTTPS and excludes query
+and fragment delimiters. Rich text tries features in order within each valid
+UTF-8 span, keeping the original text when none is usable.
+
 `sdk.py` uses atproto's public model serializer, including its unknown-record
 fallback, and the 0.0.74 typed page-item interface. Adapters convert one fetched
 page into immutable app records; native pagers retain responsibility for bounded
@@ -81,6 +86,11 @@ reads never renew them. Service reads reconcile these facts across profiles,
 feeds, search, people, notifications, nested quotes and cached content. Mutations
 still validate the exact supplied record URI and ownership before deleting it.
 Account replacement or sign-out drops these in-memory confirmations.
+
+The window keeps its own bounded two-minute moderation confirmations so a
+staged refresh cannot immediately undo a successful mute or block. It updates
+mounted lists, feed pagers and cached thread snapshots, including nested
+quotes. Direct actions leave list restrictions and blocks by others intact.
 
 Profile edits return the submitted name/description and prepared local images
 without a dependent AppView read. Immutable author flags distinguish trusted
@@ -157,6 +167,18 @@ first write. Reads update recency, and atomic writes and evictions maintain the
 index under the existing I/O lock. An I/O error invalidates the index for
 reconciliation on the next write.
 
+Public images share a worker-owned HTTPX pool limited to four connections.
+The pool rejects cookies and requests identity encoding. Transfers have a
+45-second deadline across redirects and an 8 MB body limit. External cards
+use the supplied thumbnail through this same route and never scrape a website.
+Card labels participate in post disclosure. The Link details popover is built
+on demand.
+
+Cached windows read distinct URIs in one SQLite query using json_each, then
+restore saved order and duplicates. A missing record triggers the existing
+whole-window fallback. Quote-only copies can seed offline lookup but cannot
+overwrite a standalone record in the same feed.
+
 The Home reading marker follows a retained post key and uses an unmeasured row
 overlay. Undo still uses the existing key and offset. Home parent previews use
 the current feed’s matching URI and CID, honour content warnings and account
@@ -202,7 +224,7 @@ Inline `Gtk.Video`
 controls are created on the first explicit play action, not while binding a feed
 thumbnail. Thumbnail badge changes use opacity rather than changing layout.
 
-Relative post times use one window-owned 60-second BOOTTIME timer in
+Relative post and notification times use one window-owned 60-second BOOTTIME timer in
 `refresh_monitor.py`. Bound cards register weakly; only mapped live cards are
 checked, sharing one wall-clock instant. Resume expiry, activation and card
 mapping catch up stale labels without rebinding posts.

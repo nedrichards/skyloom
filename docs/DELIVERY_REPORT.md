@@ -1,5 +1,90 @@
 # Validation status
 
+## Security, performance and interaction review — 12 December 2026
+
+### Changes and rollback
+
+Each row identifies one local commit. To undo a change, run
+`git revert <hash>` and rebuild the Flatpak. Keep `7800c56` when reverting
+link previews so that cached posts with thumbnails remain readable.
+
+| Commit | Effect |
+| --- | --- |
+| `3dc5ce5` | Reject ambiguous links and invalid custom server addresses before opening a browser or replacing the sign-in client. |
+| `dc1ebc2` | Try each feature on a rich-text span until a supported, valid one works. Preserve UTF-8 offsets and plain text. |
+| `2ddcee7` | Reuse up to four cookie-free image connections. Bound each download to 45 seconds and 8 MB, with identity encoding. |
+| `b933512` | Confirm the specific mute or block action. Apply successful changes to retained feeds and quotes, and suppress restricted profile images. |
+| `30b0f76` | Make keyboard actions respect hidden posts and disabled replies or quotes. |
+| `6cc2ed9` | Open the correct post or profile from notifications and use the same target for copying and keyboard navigation. |
+| `10ca93b` | Show the activity, handle and time in notifications and offer local timestamps on hover. |
+| `1967f16` | Restore the posts in a saved reading window with one indexed query, preserving order and duplicates. |
+| `4f1aaed` | Keep partial quotes from replacing full offline posts and their interaction state. |
+| `8a446ad` | Refresh decoded-image cache recency on hits and avoid recounting textures already held by the cache. |
+| `3567867` | Explain missing, blocked and detached quotes while keeping actions on the enclosing post available. |
+| `0f93003` | Show link hosts and optional thumbnails under existing media and label settings. Offer selectable details and Copy link without visiting the site. |
+| `7800c56` | Allow a rollback to discard only the optional thumbnail field while retaining strict checks for unexpected cache data. |
+
+Git could reverse each change individually against the reviewed tree. Each
+of the 13 resulting code trees compiled and passed lint. After reversing
+`0f93003`, the reader restored a current-build cache with both standalone
+and nested preview records. Ten focused property and storage tests passed on
+that tree. Other individual reversions did not receive full runtime tests.
+
+### Measurements
+
+For 150 invented posts, the SQLite trace for `Storage._records` fell from
+150 statements to one. Median time per read fell from 3.209 to 2.345 ms
+(27%) across ten alternating batches of 50 reads per implementation on
+the same connection, comparing with `0927fb3`. This measures record lookup
+and restoration only. Startup, network latency and battery use are separate.
+
+The first installed comparison flagged a large increase in scrolling paint
+time. Cold and warm p95 went from 4.2 and 3.8 ms to 21.3 and 22.1 ms.
+To check this, I alternated three runs apiece of the original `0927fb3`
+modules and resources and the installed update in the same Flatpak. Both
+showed longer frames on this 60 Hz Wayland/Vulkan display. The table shows
+medians for 150 invented mixed-media posts at 1100 px, scrolling for four
+seconds each way.
+
+| Measurement | Original | Updated |
+| --- | ---: | ---: |
+| Feed creation | 433.4 ms | 434.7 ms |
+| Longest paint during creation | 136.6 ms | 135.7 ms |
+| Cold scroll p95 paint | 20.8 ms | 20.2 ms |
+| Warm scroll p95 paint | 20.5 ms | 21.1 ms |
+| Cold / warm presentation samples | 203 / 203 | 210 / 202 |
+| Cold / warm travel in px | 7160 / 6969 | 7173 / 6971 |
+
+Two pairs met all comparison budgets. In the other pair, one image request
+fell in a different startup phase. All six runs made nine image calls and
+had zero row rebinds during scrolling. There was no consistent scrolling
+gain. The measurements cover local textures and scripted motion only.
+
+### Validation and limits
+
+Built and exported the x86_64 Flatpak offline, then updated the user
+installation from `skyloom-origin` to OSTree commit `e9697ef7c832`.
+All 59 installed Python modules matched the checkout on GNOME 51 with
+Python 3.14.10. Both `./scripts/check.sh` and
+`./scripts/test-in-flatpak.sh --installed` passed all 457 tests with
+zero skips. This includes the two notification subcases that failed against
+an earlier install. The installed demo completed the full GUI smoke with 45
+captures. AppStream validation passed with one pedantic diagnostic. Nonfatal
+GTK and GDK warnings appeared during tests for frame timing, focus,
+AdwGizmo allocation and minimum window height.
+
+I checked notification and link layouts with installed resources and network
+access disabled at 480 px in light mode and 360 px in dark mode with enlarged
+text. The first narrow popover capture ran before a render node was available.
+Waiting for the popup to map and finish drawing allowed inspection of the
+scrollable description and Copy link button.
+
+The dependency check verified pin and hash parity for 22 packages on
+x86_64 and aarch64. The PyPI check reported no active advisories for
+those pins. The review leaves sandbox permissions and pins unchanged.
+No live account, service writes, remote media playback, physical touch,
+screen-reader session or aarch64 runtime was exercised.
+
 ## Post menu dispatch regression
 
 The GTK regression activates Quote post, Copy link, Open in Bluesky / report,

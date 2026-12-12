@@ -30,10 +30,10 @@ serialization and typed page-item access from atproto 0.0.74.
 | Video playback | `app.bsky.embed.video#view` playlist | Explicit native HLS playback via GStreamer and GTK controls; no session tokens sent to media URLs and no feed autoplay. |
 | Video upload | `com.atproto.server.getServiceAuth`, `app.bsky.video.getUploadLimits`, `uploadVideo`, `getJobStatus` | Use scoped, short-lived service auth; stream once, bound processing polls, verify job owner/blob and preserve failed drafts. Prepare described MP4/H.264/AAC copies within 10 minutes/300 MB. |
 | Rich text | `app.bsky.richtext.facet` + SDK text builder/rich text utilities | Byte offsets measured in UTF-8 bytes, not Python Unicode indexes; mentions require DID resolution. |
-| Link preview | `app.bsky.embed.external` rendering | Render incoming records safely; no arbitrary URL metadata fetch or outgoing link-card creation. |
+| Link preview | `app.bsky.embed.external#viewExternal` | Show supplied title, description and destination. Apply labels and load optional `thumb` through the image policy. Never fetch metadata from the destination. |
 | Search posts | `app.bsky.feed.searchPosts` | Search results not same shape as chronological feed; guard unauth and rate limits. |
 | Search users | `app.bsky.actor.searchActors` | Explicit query submission; accept custom handles; separate user vs post results. |
-| Notifications | `app.bsky.notification.listNotifications`, `getUnreadCount`, `updateSeen` | Correct read/seen semantics, cursor and reason types. Avoid per-second polling. |
+| Notifications | `app.bsky.notification.listNotifications`, `getUnreadCount`, `updateSeen` | Replies, quotes, mentions and subscribed posts use `uri`. Reactions use `reasonSubject`. Only post records open threads. Other events fall back to the actor profile. |
 | Follow/unfollow | `app.bsky.graph.follow` record / deleteRecord | Follow state stores record URI; follow DID, not display handle as immutable identity. |
 | Mute/unmute | `app.bsky.graph.muteActor`, `unmuteActor` | Mute is a non-public action; UI state and cache should reflect it. |
 | Block/unblock | `app.bsky.graph.block` record / deleteRecord | Blocks stored as records; own block URI needed for removal; confirm when appropriate. |

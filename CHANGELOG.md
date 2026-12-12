@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Open replies, mentions and quotes directly from Notifications. Show the
+  handle, activity and time, and use the same destination for keyboard actions.
+- Show the destination host and an optional thumbnail on link cards. Open
+  Link details to read the full description or copy the address.
+- Recognise supported rich-text features after unknown ones. Explain blocked,
+  detached and missing quotes separately and retain the enclosing post's actions.
+- Apply mutes and blocks to retained posts and quotes, skip muted and blocked
+  account imagery, and respect hidden content and interaction limits in shortcuts.
+- Reject malformed browser links and custom server addresses. Reuse cookie-free
+  image connections, limit transfer time and reduce repeated texture accounting.
+- Fetch all posts for a saved reading window in one database query. Keep the
+  full post when a partial quote arrives on the same or a later page.
 - Show photo galleries in posts and quotes, with four previews and access to every photo in the image viewer.
 - Explain when an attachment cannot be displayed and offer to open its post in Bluesky.
 
