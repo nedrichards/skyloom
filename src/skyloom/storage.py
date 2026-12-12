@@ -10,7 +10,7 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager, suppress
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from pathlib import Path
 
 from .bookmark_service import reconcile_bookmarks, with_bookmark
@@ -31,8 +31,14 @@ from .image_cache import ImageCache
 
 logger = logging.getLogger(__name__)
 
+# Only known, optional display data may be dropped on a feature rollback.
+# Unknown keys and missing required fields must still fail closed.
+UNSUPPORTED_PREVIEW_FIELDS = {"external_thumb"} - {field.name for field in fields(Post)}
+
 
 def post_restore(d):
+    if UNSUPPORTED_PREVIEW_FIELDS:
+        d = {key: value for key, value in d.items() if key not in UNSUPPORTED_PREVIEW_FIELDS}
     return Post(
         **{
             **d,

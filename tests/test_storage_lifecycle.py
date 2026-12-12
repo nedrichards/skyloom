@@ -110,6 +110,16 @@ class StorageWorkTests(unittest.TestCase):
             self.assertEqual(storage.cached(ACCOUNT.did, "following").posts, (updated,))
             self.assertEqual(storage.cached_post(ACCOUNT.did, POST.uri), updated)
 
+    def test_rolling_back_link_previews_keeps_cached_posts_and_rejects_unknown_keys(self):
+        payload = asdict(replace(POST, quote=POST))
+        payload["external_thumb"] = "https://cdn.bsky.app/img/invented"
+        payload["quote"]["external_thumb"] = payload["external_thumb"]
+        with patch.object(storage_module, "UNSUPPORTED_PREVIEW_FIELDS", {"external_thumb"}):
+            self.assertEqual(storage_module.post_restore(payload), replace(POST, quote=POST))
+            payload["unrecognised"] = "invented"
+            with self.assertRaises(TypeError):
+                storage_module.post_restore(payload)
+
     def test_legacy_migration_keeps_updated_content_and_moves_bookmark(self):
         with tempfile.TemporaryDirectory() as directory:
             storage = Storage(directory)
