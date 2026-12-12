@@ -571,16 +571,26 @@ def feed_from(d: dict) -> Page:
     return Page(tuple(posts), d.get("cursor"))
 
 
+def local_timestamp(value: str) -> str:
+    try:
+        dt = datetime.fromisoformat(value)
+        return dt.astimezone().strftime("%d %b %Y, %H:%M %Z") if dt.tzinfo else ""
+    except ValueError, TypeError, OverflowError, OSError:
+        return ""
+
+
 def relative_time(value: str, now=None) -> str:
     try:
         dt = datetime.fromisoformat(value)
-        seconds = max(0, int(((now or datetime.now(UTC)) - dt).total_seconds()))
+        now = now or datetime.now(UTC)
+        seconds = max(0, int((now - dt).total_seconds()))
         if seconds < 60:
             return "Just now"
         if seconds < 3600:
             return f"{seconds // 60} min"
         if seconds < 86400:
             return f"{seconds // 3600} h"
-        return dt.astimezone().strftime("%d %b")
-    except ValueError, TypeError:
+        local = dt.astimezone()
+        return local.strftime("%d %b" if local.year == now.astimezone().year else "%d %b %Y")
+    except ValueError, TypeError, OverflowError, OSError:
         return ""

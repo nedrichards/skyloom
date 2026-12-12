@@ -12,7 +12,16 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
 from .bookmark_service import reconcile_bookmarks
 from .content import LabelledContent, content_revealed
-from .domain import Author, Media, Notice, Post, reconcile_deleted, relative_time, safe_url
+from .domain import (
+    Author,
+    Media,
+    Notice,
+    Post,
+    local_timestamp,
+    reconcile_deleted,
+    relative_time,
+    safe_url,
+)
 from .feed_state import FeedGap
 from .list_feedback import TopPeek, UpdateNotice
 from .list_interaction import ListInteraction
@@ -423,12 +432,29 @@ def open_notice(window, notice):
 class NoticeRow(Gtk.ListBox):
     """Read-state changes keep the native notification row and its focus intact."""
 
+    TITLES: ClassVar[dict] = {
+        "like": "Liked your post",
+        "repost": "Reposted your post",
+        "reply": "Replied to you",
+        "mention": "Mentioned you",
+        "quote": "Quoted your post",
+        "follow": "Followed you",
+        "like-via-repost": "Liked a post you reposted",
+        "repost-via-repost": "Reposted a post you shared",
+        "starterpack-joined": "Joined via your starter pack",
+        "subscribed-post": "Published a new post",
+        "verified": "Verified you",
+        "unverified": "Removed verification",
+        "contact-match": "Matched a contact",
+    }
+
     def __init__(self, notice, window):
         super().__init__(selection_mode=Gtk.SelectionMode.NONE)
         self.notice = notice
         self.row = Adw.ActionRow(
             use_markup=False,
-            title=notice.author.name,
+            title_lines=1,
+            subtitle_lines=3,
             activatable=True,
             margin_start=16,
             margin_end=16,
@@ -442,24 +468,45 @@ class NoticeRow(Gtk.ListBox):
         self.marker.set_tooltip_text("Unread notification")
         self.marker.update_state([Gtk.AccessibleState.HIDDEN], [True])
         self.row.add_suffix(self.marker)
-        self.row.set_subtitle(notice.reason.replace("-", " "))
+        self.timestamp = label("", "dim-label", wrap=False)
+        self.timestamp.add_css_class("caption")
+        self.row.add_suffix(self.timestamp)
+        self.signals.connect(
+            self, "map", lambda *_: self.refresh_timestamp() if self.alive else None
+        )
         self.signals.connect(
             self.row,
             "activated",
             lambda _: open_notice(window, self.notice) if self.notice is not None else None,
         )
         self.append(self.row)
-        self.update_notice(notice)
+        self.bind_notice(notice)
 
     def bind_notice(self, notice):
         if self.notice is None or self.notice.author != notice.author:
             avatar(notice.author, self.window, widget=self.portrait)
         self.row.set_title(notice.author.name)
-        self.row.set_subtitle(notice.reason.replace("-", " "))
+        title = self.TITLES.get(notice.reason, notice.reason.replace("-", " ").capitalize())
+        if notice.reason == "like" and "/app.bsky.feed.generator/" in notice.subject:
+            title = "Liked your feed"
+        self.row.set_subtitle(f"{title} ·\u00a0@{notice.author.handle}")
         self.update_notice(notice)
+        self.alive = True
+        if not hasattr(self.window, "timestamp_rows"):
+            self.window.timestamp_rows = WeakSet()
+        self.window.timestamp_rows.add(self)
+        self.timestamp.set_tooltip_text(local_timestamp(notice.indexed_at) or None)
+        self.refresh_timestamp()
         return self
 
+    def refresh_timestamp(self, now=None):
+        text = relative_time(self.notice.indexed_at, now)
+        if self.timestamp.get_label() != text:
+            self.timestamp.set_label(text)
+
     def cancel(self):
+        self.alive = False
+        self.window.timestamp_rows.discard(self)
         clear_avatar(self.portrait, self.window)
         motion = getattr(self.window, "motion", None)
         if motion is not None:
@@ -1509,6 +1556,7 @@ class PostRow(Gtk.Box):
         if not hasattr(self.window, "timestamp_rows"):
             self.window.timestamp_rows = WeakSet()
         self.window.timestamp_rows.add(self)
+        self.timestamp.set_tooltip_text(local_timestamp(post.created) or None)
         self.refresh_timestamp()
         self.author_button.focus_key = ("post-author", post.uri)
         self.author_button.update_property(

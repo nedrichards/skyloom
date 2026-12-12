@@ -330,7 +330,12 @@ class ContentTests(unittest.TestCase):
         self.assertIs(window.get_focus(), focus)
         self.assertTrue(all(view.model.get_item(i) is obj for i, obj in enumerate(objects)))
         self.assertTrue(all(row.notice.read for row in rows.values()))
-        self.assertTrue(all(row.row.get_subtitle() == "like" for row in rows.values()))
+        self.assertTrue(
+            all(
+                row.row.get_subtitle() == f"Liked your post ·\u00a0@{author.handle}"
+                for row in rows.values()
+            )
+        )
         changed = [replace(n, read=True) for n in notices]
         changed[0] = replace(changed[0], reason="reply")
         view.set_items(changed, lambda notice: notice.uri)
@@ -338,6 +343,23 @@ class ContentTests(unittest.TestCase):
         self.assertTrue(jobs)
         view.close()
         self.assertTrue(all(job.cancelled for job in jobs))
+
+    def test_recycled_notice_refreshes_handle_and_timestamp(self):
+        from skyloom.domain import Notice
+        from skyloom.widgets import NoticeRow
+
+        actor = self.post.author
+        notice = Notice(actor, "reply", self.post.uri, "", False, self.post.created)
+        row = NoticeRow(notice, self.window)
+        self.addCleanup(row.retire)
+        self.assertIn(actor.handle, row.row.get_subtitle())
+        self.assertIn("2026", row.timestamp.get_tooltip_text())
+        self.assertIn(row, self.window.timestamp_rows)
+        row.cancel()
+        self.assertNotIn(row, self.window.timestamp_rows)
+        row.bind_notice(replace(notice, indexed_at="invalid"))
+        self.assertFalse(row.timestamp.get_tooltip_text())
+        self.assertEqual(row.timestamp.get_text(), "")
 
     def test_post_menu_is_lazy_and_uses_the_current_reaction_snapshot(self):
         from skyloom.widgets import PostRow
