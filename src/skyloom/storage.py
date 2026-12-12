@@ -311,20 +311,27 @@ class Storage:
 
     def _archive(self, db, account, feed, posts, *, checkpoint=False, overwrite=True):
         now = time.time()
-        values = {}
         deleted = self._deleted_uris(db, account)
+        # A quote is a partial view. Index it for offline lookup only when
+        # there is no standalone post with its own viewer state and counters.
+        primary = {}
         for post in posts:
-            current = reconcile_deleted(post, deleted)
-            visited = set()
-            while current is not None and current.uri not in visited:
-                visited.add(current.uri)
-                values.setdefault(current.uri, json.dumps(asdict(current)))
+            if post.uri not in primary:
+                primary[post.uri] = reconcile_deleted(post, deleted)
+        values = primary.copy()
+        for post in primary.values():
+            current = post.quote
+            while current is not None and current.uri not in values:
+                values[current.uri] = current
                 current = current.quote
         db.executemany(
             """INSERT INTO feed_posts VALUES (?,?,?,?) ON CONFLICT(feed,uri)
             DO UPDATE SET value=excluded.value, touched=excluded.touched
             WHERE ? AND (NOT ? OR feed_posts.value != excluded.value)""",
-            ((feed, uri, value, now, overwrite, checkpoint) for uri, value in values.items()),
+            (
+                (feed, uri, json.dumps(asdict(post)), now, overwrite and uri in primary, checkpoint)
+                for uri, post in values.items()
+            ),
         )
         if not checkpoint:
             self._archived += len(values)

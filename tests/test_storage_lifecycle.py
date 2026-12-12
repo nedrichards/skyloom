@@ -74,6 +74,19 @@ class StorageWorkTests(unittest.TestCase):
                 storage.cached_state(ACCOUNT.did, "following").bookmark.uri, pager.posts[100].uri
             )
 
+    def test_partial_quotes_never_replace_standalone_viewer_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Storage(directory)
+            full = replace(POST, likes=7, like_uri="at://invented/like/1", bookmarked=True)
+            quoting = replace(POST, uri=POST.uri + "-quote", quote=POST)
+            storage.cache(ACCOUNT.did, "home", Page((quoting, full)))
+            self.assertEqual(storage.cached(ACCOUNT.did, "home").posts, (quoting, full))
+            storage.cache(ACCOUNT.did, "home", Page((quoting,)), cursor="older")
+            self.assertEqual(storage.cached_post(ACCOUNT.did, full.uri), full)
+            updated = replace(full, likes=10)
+            storage.cache(ACCOUNT.did, "home", Page((updated,)))
+            self.assertEqual(storage.cached_post(ACCOUNT.did, full.uri), updated)
+
     def test_uri_lookup_uses_its_covering_order_index(self):
         with tempfile.TemporaryDirectory() as directory:
             storage = Storage(directory)
