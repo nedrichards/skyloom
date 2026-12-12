@@ -5,7 +5,7 @@ from collections import OrderedDict
 from dataclasses import replace
 from datetime import datetime
 
-from .domain import deleted_post
+from .domain import Author, Notice, Post, deleted_post
 
 
 class ConfirmedChanges:
@@ -68,6 +68,17 @@ class ConfirmedChanges:
 
     def page(self, page):
         return replace(page, posts=tuple(self.post(post) for post in page.posts))
+
+    def item(self, value):
+        if isinstance(value, Post):
+            return self.post(value)
+        if isinstance(value, Author):
+            return self.author(value)
+        if isinstance(value, Notice):
+            author = self.author(value.author)
+            if author is not value.author:
+                return replace(value, author=author)
+        return value
 
     def published(self):
         self.prune()

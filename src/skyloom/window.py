@@ -11,7 +11,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from . import APP_ID, VERSION
 from .bookmark_view import change_bookmark, open_bookmarks
 from .composer import Composer
-from .confirmed import with_seen_cutoff
+from .confirmed import ConfirmedChanges, with_seen_cutoff
 from .content import LabelledContent
 from .conversation import Continuation, Conversation
 from .conversation_view import ConversationView
@@ -352,6 +352,7 @@ class Window(Adw.ApplicationWindow):
 
     def build_shell(self, account):
         self.thread_cache = ThreadCache()
+        self.moderation = ConfirmedChanges(account)
         self.post_positions = None
         for view in self.views:
             view.close()
@@ -1448,6 +1449,8 @@ class Window(Adw.ApplicationWindow):
         return "pending"
 
     def update_post(self, post):
+        if self.moderation.values:
+            post = self.moderation.post(post)
         self.thread_cache.update_post(post)
         for pager in self.pagers.values():
             pager.posts = [post if p.uri == post.uri else p for p in pager.posts]
@@ -1519,6 +1522,22 @@ class Window(Adw.ApplicationWindow):
     def follow_people(self, author, kind):
         return open_people(self, author, kind)
 
+    def apply_moderation(self, author, kind):
+        # Page data and staged refreshes can predate the successful write.
+        # Keep the worker's expiry policy without sharing mutable state across threads.
+        field = "muted" if kind == "mute" else "blocking"
+        self.moderation.remember("author", author.did, **{field: getattr(author, field)})
+        for uri, snapshot in self.thread_cache.pages.items():
+            self.thread_cache.pages[uri] = replace(
+                snapshot, page=self.moderation.page(snapshot.page)
+            )
+        for pager in self.pagers.values():
+            pager.posts = [self.moderation.post(post) for post in pager.posts]
+        for view in self.views:
+            items = [entry.post for entry in view.model]
+            if any(self.moderation.item(item) is not item for item in items):
+                view.set_items(items, view.key)
+
     def profile(self, actor):
         page, toolbar, header = self.new_page("Profile")
         page.destination = "profile" if actor == self.service.account.did else None
@@ -1533,7 +1552,7 @@ class Window(Adw.ApplicationWindow):
             toolbar.set_content(status("Loading profile…", ""))
 
             def done(author):
-                state["author"] = author
+                state["author"] = self.moderation.author(author)
                 render()
 
             self.page_load(page, self.service.profile(actor), done, load)
@@ -1559,6 +1578,8 @@ class Window(Adw.ApplicationWindow):
             if not local:
                 banner_path = author.banner
                 local = author.banner_local
+            if author.mute_active or author.block_active:
+                banner_path = None
             if (
                 banner_path
                 and should_load_image(self, banner_path, local=local)
@@ -1821,29 +1842,55 @@ class Window(Adw.ApplicationWindow):
             if self.read_only:
                 return
             author = state["author"]
+            key = (author.did, "moderation")
+            if key in self.mutations:
+                return
+            if kind == "mute":
+                action = "Unmute" if author.muted else "Mute"
+                detail = "Muting is private."
+            else:
+                action = "Unblock" if author.blocking else "Block"
+                detail = "Blocking is public."
             alert = Adw.AlertDialog(
-                heading=f"Change {kind} for {author.name}?",
-                body="This changes how you interact with this account on Bluesky. Blocking is public; muting is private.",
+                heading=f"{action} {author.name}?",
+                body=f"@{author.handle}\n{detail}",
             )
             alert.add_response("cancel", "Cancel")
-            alert.add_response("apply", "Apply")
-            alert.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE)
+            alert.add_response("apply", action)
+            alert.set_default_response("cancel")
+            alert.set_close_response("cancel")
+            if action in ("Mute", "Block"):
+                alert.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE)
 
             def response(_alert, value):
-                if value == "apply" and not self.read_only:
+                if value != "apply" or self.read_only or key in self.mutations:
+                    return
+                self.mutations.add(key)
+                field = "muted" if kind == "mute" else "blocking"
 
-                    def done(a):
-                        state["author"] = a
-                        render()
-                        self.refresh()
+                def redraw(updated):
+                    state["author"] = replace(state["author"], **{field: getattr(updated, field)})
+                    render()
 
-                    self.worker.submit(
-                        self.service.moderate(author, kind),
-                        guard(self, page, done),
-                        guard(self, page, self.toast),
-                    )
+                refresh_profile = guard(self, page, redraw)
 
-            alert.connect("response", response)
+                def done(updated):
+                    self.mutations.discard(key)
+                    self.apply_moderation(updated, kind)
+                    refresh_profile(updated)
+                    self.refresh()
+
+                def failed(message):
+                    self.mutations.discard(key)
+                    self.toast(message)
+
+                self.worker.submit(
+                    self.service.moderate(author, kind),
+                    guard(self, None, done),
+                    guard(self, None, failed),
+                )
+
+            alert.connect("response", guard(self, page, response))
             alert.present(self)
 
         load()
@@ -2171,6 +2218,7 @@ class Window(Adw.ApplicationWindow):
 
     def signed_out(self, _value):
         self.thread_cache.clear()
+        self.moderation = None
         self.deleted_posts.clear()
         self.bookmark_revision = 0
         self.bookmark_overrides = {}

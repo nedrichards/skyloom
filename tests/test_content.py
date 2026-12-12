@@ -967,7 +967,11 @@ class ContentTests(unittest.TestCase):
         for author in (
             replace(self.post.author, muted=True),
             replace(self.post.author, blocking="at://example/block/1"),
+            replace(self.post.author, blocked_by=True),
+            replace(self.post.author, muted_by_list=True),
+            replace(self.post.author, blocking_by_list=True),
         ):
+            author = replace(author, avatar="https://cdn.bsky.app/img/invented")
             row = PostRow(replace(self.post, author=author), self.window)
             self.assertNotIn(self.post.text, self.labels(row))
             self.assertFalse(self.requests)

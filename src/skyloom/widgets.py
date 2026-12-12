@@ -273,6 +273,8 @@ def avatar(author, window, size=44, *, pending=None, widget=None):
         w.set_text(author.name)
     if (
         author.avatar
+        and not author.block_active
+        and not author.mute_active
         and should_load_image(window, author.avatar, local=author.avatar_local)
         and not (author.labels and window.settings.get_boolean("warn-labelled-content"))
     ):
@@ -1085,6 +1087,9 @@ class FeedView(Gtk.Box):
         )
 
     def set_items(self, items, key, reset=False, *, rebind=(), preserve=True):
+        moderation = getattr(self.window, "moderation", None)
+        if moderation and moderation.values:
+            items = [moderation.item(value) for value in items]
         items = [
             reconcile_bookmarks(
                 reconcile_deleted(p, getattr(self.window, "deleted_posts", ())),

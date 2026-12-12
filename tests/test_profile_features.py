@@ -151,3 +151,49 @@ class ProfileFeatures(StartupFixture, unittest.TestCase):
                 self.assertLessEqual(row.get_width(), page.content_view.get_width())
                 self.assertTrue(page.profile_browser.get_mapped())
                 self.assertTrue(page.profile_filter.get_mapped())
+
+    def test_mute_updates_retained_posts_and_quotes_before_refresh(self):
+        from dataclasses import replace
+
+        from gi.repository import Gtk
+
+        from skyloom.widgets import list_children
+
+        window = self.window
+        self.wait(lambda: not window.page_requests and not self.app.worker.pending)
+        view = window.feed_views[window.feed_id]
+        original, other = self.app.service.posts[:2]
+        quoted = replace(other, quote=original)
+        view.set_posts([original, quoted])
+        window.refresh = lambda: None
+        window.profile(original.author.did)
+        page = window.nav.get_visible_page()
+        self.wait(lambda: hasattr(page, "profile_browser") and page not in window.page_requests)
+
+        def buttons(widget):
+            if isinstance(widget, Gtk.Button):
+                yield widget
+            for child in list_children(widget):
+                yield from buttons(child)
+
+        def respond(label, response):
+            control = next(b for b in buttons(page) if b.get_label() == label)
+            control.emit("clicked")
+            dialog = window.get_visible_dialog()
+            self.assertEqual(dialog.get_response_label("apply"), label)
+            self.assertEqual(dialog.get_default_response(), "cancel")
+            dialog.emit("response", response)
+            dialog.force_close()
+            self.wait(lambda: not window.mutations and page not in window.page_requests)
+
+        respond("Mute", "cancel")
+        self.assertFalse(view.model.get_item(0).post.author.muted)
+        respond("Mute", "apply")
+        self.assertTrue(view.model.get_item(0).post.author.muted)
+        self.assertTrue(view.model.get_item(1).post.quote.author.muted)
+        view.set_posts([original, quoted])
+        self.assertTrue(view.model.get_item(0).post.author.muted)
+        self.assertFalse(view.model.get_item(1).post.author.muted)
+        respond("Unmute", "apply")
+        self.assertFalse(view.model.get_item(0).post.author.muted)
+        self.assertFalse(view.model.get_item(1).post.quote.author.muted)
