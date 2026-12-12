@@ -448,6 +448,13 @@ def author_from(d: dict) -> Author:
     )
 
 
+QUOTE_MESSAGES = {
+    "app.bsky.embed.record#viewBlocked": "Quoted post unavailable because of a block.",
+    "app.bsky.embed.record#viewDetached": "The author detached this quote.",
+    "app.bsky.embed.record#viewNotFound": "The quoted post could not be found.",
+}
+
+
 def post_from(d: dict, depth=0) -> Post:
     rec = d.get("record") or {}
     viewer = d.get("viewer") or {}
@@ -511,12 +518,8 @@ def post_from(d: dict, depth=0) -> Post:
         q = embed["record"]
         if "record" in q:
             q = q["record"]
-        if q.get("$type") in (
-            "app.bsky.embed.record#viewBlocked",
-            "app.bsky.embed.record#viewDetached",
-            "app.bsky.embed.record#viewNotFound",
-        ):
-            unavailable = "Quoted post is unavailable."
+        if reason := QUOTE_MESSAGES.get(str(q.get("$type"))):
+            unavailable = f"{unavailable} {reason}".strip()
         elif depth < 2 and "author" in q and "value" in q:
             # ViewRecord carries the hydrated view of the post's embed in an array.
             embeds = q.get("embeds") or ()

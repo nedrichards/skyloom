@@ -191,6 +191,17 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(bool(post.unavailable), not unsupported)
                 self.assertIsNone(post.quote)
 
+    def test_quote_placeholders_distinguish_block_detachment_and_missing_record(self):
+        for kind, reason in (
+            ("viewBlocked", "block"),
+            ("viewDetached", "detached"),
+            ("viewNotFound", "could not be found"),
+        ):
+            record = {"$type": "app.bsky.embed.record#" + kind}
+            post = post_from({"embed": {"record": record}})
+            self.assertIn(reason, post.unavailable)
+            self.assertIsNone(post.quote)
+
     def test_reply_repost_labels_and_quotes(self):
         d = {
             "uri": "at://a/post/b",

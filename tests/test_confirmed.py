@@ -37,6 +37,8 @@ class ConfirmedStateTests(unittest.TestCase):
         self.assertTrue(result.author.muted)
         self.assertEqual(result.quote.like_uri, "confirmed-like")
         self.assertFalse(state.post(deleted_post(post)).like_uri)
+        missing_quote = replace(post, unavailable="The quoted post could not be found.")
+        self.assertEqual(state.post(missing_quote).like_uri, "confirmed-like")
 
     def test_seen_cutoff_compares_instants_and_rejects_invalid_times(self):
         self.assertTrue(at_or_before("2026-11-14T01:00:00+01:00", "2026-11-14T00:00:00Z"))

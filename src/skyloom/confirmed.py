@@ -61,7 +61,7 @@ class ConfirmedChanges:
         if post.quote:
             changes["quote"] = self.post(post.quote)
         # A server tombstone must never regain counters or interaction controls.
-        if not post.unavailable:
+        if post.unavailable != "This post was deleted.":
             changes.update(self.fields("post", post.uri))
         changes = {name: value for name, value in changes.items() if getattr(post, name) != value}
         return replace(post, **changes) if changes else post

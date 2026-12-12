@@ -1671,7 +1671,7 @@ class PostRow(Gtk.Box):
         if (
             self.post
             and self.post.parent
-            and not self.post.unavailable
+            and self.post.unavailable != "This post was deleted."
             and not self.post.author.mute_active
             and not self.post.author.block_active
             and self.position_pill.get_label()
@@ -1683,7 +1683,7 @@ class PostRow(Gtk.Box):
                 isinstance(candidate, Post)
                 and candidate.cid == cid
                 and candidate.text
-                and not candidate.unavailable
+                and candidate.unavailable != "This post was deleted."
                 and not candidate.author.mute_active
                 and not candidate.author.block_active
                 and not (
