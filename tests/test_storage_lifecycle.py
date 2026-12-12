@@ -38,6 +38,24 @@ class CountStorage(Storage):
 
 
 class StorageWorkTests(unittest.TestCase):
+    def test_saved_window_reads_once_in_saved_order_or_falls_back_as_a_whole(self):
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Storage(directory)
+            posts = [replace(POST, uri=f"{POST.uri}/{i}") for i in reversed(range(150))]
+            storage.checkpoint(ACCOUNT.did, "home", Pager(posts), None)
+            uris = [p.uri for p in posts] + [posts[0].uri]
+            queries = []
+            with storage.connect(ACCOUNT.did) as db:
+                db.set_trace_callback(queries.append)
+                restored = storage._records(db, "home", uris, set())
+                self.assertEqual(len(queries), 1)
+                self.assertEqual(restored, [*posts, posts[0]])
+                self.assertIsNone(storage._records(db, "home", [*uris, "missing"], set()))
+                self.assertIsNone(storage._records(db, "other", uris, set()))
+                deleted = storage._records(db, "home", uris, {uris[0]})
+                self.assertEqual(deleted[0].text, "")
+                self.assertEqual(deleted[-1].text, "")
+
     def test_position_only_checkpoint_writes_one_row_without_serializing_posts(self):
         with tempfile.TemporaryDirectory() as directory:
             storage = CountStorage(directory)

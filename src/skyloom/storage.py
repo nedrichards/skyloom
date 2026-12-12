@@ -388,15 +388,24 @@ class Storage:
         return Bookmark.parse(json.loads(row[0]) if row else value.get("bookmark"))
 
     def _records(self, db, feed, uris, deleted):
-        posts = []
-        for uri in uris:
-            row = db.execute(
-                "SELECT value FROM feed_posts WHERE feed=? AND uri=?", (feed, uri)
-            ).fetchone()
-            if row is None:
-                return None
-            posts.append(reconcile_deleted(post_restore(json.loads(row[0])), deleted))
-        return posts
+        if not uris:
+            return []
+        # The composite key supports one indexed lookup per distinct URI in
+        # one statement. Reassemble in saved order, including repeated entries.
+        rows = dict(
+            db.execute(
+                """SELECT uri,value FROM feed_posts
+                   WHERE feed=? AND uri IN (SELECT value FROM json_each(?))""",
+                (feed, json.dumps(uris)),
+            )
+        )
+        if not rows.keys() >= set(uris):
+            return None
+        restored = {
+            uri: reconcile_deleted(post_restore(json.loads(raw)), deleted)
+            for uri, raw in rows.items()
+        }
+        return [restored[uri] for uri in uris]
 
     def _head_page(self, db, feed, value, deleted):
         if "head" in value:
