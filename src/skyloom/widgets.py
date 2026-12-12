@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 from itertools import pairwise
 from time import monotonic
 from typing import ClassVar
+from urllib.parse import urlparse
 from weakref import WeakSet
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
@@ -173,6 +174,36 @@ def status(title, description, icon="dialog-information-symbolic", retry=None):
         b.connect("clicked", lambda _b: retry())
         w.set_child(b)
     return w
+
+
+def link_details(window, uri, title, description):
+    popover = Gtk.Popover()
+    body = box(margin=12)
+    words = box(spacing=8)
+    for value, style in ((title, "heading"), (description, None), (uri, "dim-label")):
+        if value:
+            line = label(value, style, selectable=True, width_chars=8)
+            line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            words.append(line)
+    body.append(
+        Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            propagate_natural_height=True,
+            width_request=248,
+            max_content_height=300,
+            child=words,
+        )
+    )
+    copy = Gtk.Button(label="Copy link")
+
+    def copy_link(_button):
+        popover.popdown()
+        window.copy(uri)
+
+    copy.connect("clicked", copy_link)
+    body.append(copy)
+    popover.set_child(body)
+    return popover
 
 
 def should_load_image(window, url="", local=False):
@@ -1882,36 +1913,7 @@ class PostRow(Gtk.Box):
             player = InlineVideo(window, source, preview, badge=fallback)
             content.append(player)
             if source.thumbnail and should_load_image(window, source.thumbnail):
-                serial = self.binding_serial
-
-                def loaded(pix):
-                    if self.alive and serial == self.binding_serial:
-                        window.images.bind(picture, pix)
-                        picture.set_paintable(pix)
-                        player.set_thumbnail_state("loaded" if pix is not None else "")
-
-                def failed(_message):
-                    if self.alive and serial == self.binding_serial:
-                        player.set_thumbnail_state("failed")
-
-                def release():
-                    picture.set_paintable(None)
-                    player.set_thumbnail_state("")
-                    window.images.unbind(picture)
-
-                self.image_releases.append((picture, release))
-
-                def load(*, automatic_media=False):
-                    future = window.worker.submit(
-                        window.images.get(source.thumbnail),
-                        image_callback(picture, loaded),
-                        image_callback(picture, failed),
-                        automatic_media=automatic_media,
-                    )
-                    remember_request(self.pending, future)
-                    return future
-
-                start_image(picture, load, self, release)
+                self.load_thumbnail(picture, source.thumbnail, player.set_thumbnail_state)
             if source.alt.strip():
                 content.append(label(source.alt, "dim-label", selectable=True))
         if post.quote and not compact:
@@ -1924,17 +1926,7 @@ class PostRow(Gtk.Box):
             quoted.add_css_class("card")
             content.append(quoted)
         if post.external:
-            uri, title, description = post.external
-            card = box(spacing=4, margin=12)
-            card.append(label(title, "heading"))
-            card.append(label(description, "dim-label", lines=3, ellipsize=Pango.EllipsizeMode.END))
-            if safe_url(uri):
-                link = Gtk.Button(child=card)
-                link.add_css_class("flat")
-                link.connect("clicked", lambda _: window.open_uri(uri))
-                content.append(link)
-            else:
-                content.append(card)
+            content.append(self.link_card(post))
         if post.unavailable:
             content.append(label(post.unavailable, "dim-label"))
         if post.unsupported_attachment or (compact and post.quote):
@@ -2046,6 +2038,91 @@ class PostRow(Gtk.Box):
             choices.append(b)
         pop.set_child(choices)
         menu.set_popover(pop)
+
+    def load_thumbnail(self, picture, url, state):
+        serial, window = self.binding_serial, self.window
+
+        def loaded(pix):
+            if self.alive and serial == self.binding_serial:
+                window.images.bind(picture, pix)
+                picture.set_paintable(pix)
+                state("loaded" if pix is not None else "")
+
+        def failed(_message):
+            if self.alive and serial == self.binding_serial:
+                state("failed")
+
+        def release():
+            picture.set_paintable(None)
+            state("")
+            window.images.unbind(picture)
+
+        self.image_releases.append((picture, release))
+
+        def load(*, automatic_media=False):
+            future = window.worker.submit(
+                window.images.get(url),
+                image_callback(picture, loaded),
+                image_callback(picture, failed),
+                automatic_media=automatic_media,
+            )
+            remember_request(self.pending, future)
+            return future
+
+        start_image(picture, load, self, release)
+
+    def link_card(self, post):
+        uri, title, description = post.external
+        window = self.window
+        card = box(False, 10)
+        card.add_css_class("link-card")
+        text = box(spacing=4)
+        text.set_hexpand(True)
+        host = urlparse(uri).netloc if safe_url(uri) else ""
+        if host:
+            text.append(label(host, "caption", wrap=False, ellipsize=Pango.EllipsizeMode.MIDDLE))
+        for value, style, lines in ((title, "heading", 2), (description, "dim-label", 3)):
+            if value:
+                caption = label(value, style, lines=lines, ellipsize=Pango.EllipsizeMode.END)
+                caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                text.append(caption)
+        if not host:
+            return text
+
+        panel = box(False, 12)
+        thumb = post.external_thumb
+        if thumb and should_load_image(window, thumb):
+            picture = PreviewTexture()
+            picture.set_alternative_text("Link preview")
+            frame = Gtk.Overlay(
+                child=picture, width_request=72, height_request=72, valign=Gtk.Align.CENTER
+            )
+            frame.set_overflow(Gtk.Overflow.HIDDEN)
+            frame.add_css_class("link-thumbnail")
+            fallback = Gtk.Image(icon_name="web-browser-symbolic", pixel_size=24)
+            frame.add_overlay(fallback)
+            self.load_thumbnail(
+                picture, thumb, lambda state: fallback.set_visible(state != "loaded")
+            )
+            panel.append(frame)
+        panel.append(text)
+        link = Gtk.Button(child=panel, hexpand=True, tooltip_text=uri)
+        link.add_css_class("flat")
+        link.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {title} in browser · {host}"])
+        link.connect("clicked", lambda _: window.open_uri(uri))
+        card.append(link)
+        details = Gtk.MenuButton(
+            icon_name="help-about-symbolic",
+            tooltip_text="Link details",
+            valign=Gtk.Align.CENTER,
+        )
+        details.add_css_class("flat")
+        details.update_property([Gtk.AccessibleProperty.LABEL], ["Link details"])
+        details.set_create_popup_func(
+            lambda control: control.set_popover(link_details(window, uri, title, description))
+        )
+        card.append(details)
+        return card
 
     def add_image(self, media, index, count):
         serial = self.binding_serial

@@ -1017,6 +1017,77 @@ class ContentTests(unittest.TestCase):
         row.cancel()
         self.assertEqual(cancelled, [True])
 
+    def test_link_card_keeps_details_selectable_and_thumbnail_policy_scoped(self):
+        from dataclasses import asdict
+
+        from skyloom.domain import deleted_post, post_from
+        from skyloom.storage import post_restore
+        from skyloom.widgets import PostRow
+
+        url = "https://example.invalid/story?q=one&part=two"
+        thumb = "https://cdn.bsky.app/img/invented-preview"
+        description = "An invented unabridged description. " * 30
+        external = {
+            "uri": url,
+            "thumb": thumb,
+            "title": "A <fictional> page",
+            "description": description,
+            "labels": [{"val": "sexual"}],
+        }
+        post = post_from(
+            {
+                "uri": self.post.uri,
+                "record": {"text": "Invented link"},
+                "embed": {"$type": "app.bsky.embed.external#view", "external": external},
+            }
+        )
+        self.assertEqual(post_restore(asdict(post)), post)
+        self.assertFalse(deleted_post(post).external_thumb)
+        opened, copied = [], []
+        self.window.open_uri = opened.append
+        self.window.copy = copied.append
+        self.window.settings.set_boolean("warn-labelled-content", True)
+        row = PostRow(post, self.window)
+        self.addCleanup(row.retire)
+        self.assertFalse(self.requests)
+        row.gate.show_button.emit("clicked")
+        self.assertEqual(self.requests, [thumb])
+        self.assertIn("example.invalid", self.labels(row))
+        win = Adw.Window(content=row, default_width=360, default_height=600)
+        self.addCleanup(win.destroy)
+        win.present()
+        self.assertTrue(settle(win))
+        self.assertLessEqual(row.get_width(), 360)
+        link = next(w for w in self.walk(row) if w.get_tooltip_text() == url)
+        link.emit("clicked")
+        self.assertEqual(opened, [url])
+        info = next(w for w in self.walk(row) if w.get_tooltip_text() == "Link details")
+        info.popup()
+        self.assertTrue(settle(win))
+        popup = info.get_popover()
+        self.assertTrue(popup.get_mapped())
+        self.assertLessEqual(popup.get_width(), win.get_width())
+        selectable = [
+            w.get_text()
+            for w in self.walk(popup)
+            if isinstance(w, Gtk.Label) and w.get_selectable()
+        ]
+        self.assertIn(description, selectable)
+        self.assertIn(url, selectable)
+        copy = next(
+            w
+            for w in self.walk(popup)
+            if isinstance(w, Gtk.Button) and w.get_label() == "Copy link"
+        )
+        copy.emit("clicked")
+        self.assertEqual(copied, [url])
+        self.window.settings.set_boolean("load-images", False)
+        row.bind_post(post)
+        self.assertEqual(self.requests, [thumb])
+        self.assertNotIn(PreviewTexture, [type(w) for w in self.walk(row)])
+        row.bind_post(self.post)
+        self.assertNotIn("example.invalid", self.labels(row))
+
     def test_external_preview_keeps_text_actions_and_parenting(self):
         from skyloom.widgets import PostRow
 

@@ -84,6 +84,7 @@ class Post:
     embedding_disabled: bool = False
     video: Video | None = None
     unsupported_attachment: bool = False
+    external_thumb: str = ""
 
     @property
     def link(self):
@@ -351,6 +352,7 @@ def deleted_post(post):
         images=(),
         quote=None,
         external=None,
+        external_thumb="",
         video=None,
         unsupported_attachment=False,
         labels=(),
@@ -494,9 +496,14 @@ def post_from(d: dict, depth=0) -> Post:
                 height=height if valid else 0,
             )
         )
-    if "external" in media:
-        e = media["external"]
-        external = (safe_url(e.get("uri", "")), e.get("title", "Link"), e.get("description", ""))
+    external_thumb = ""
+    labels = tuple(x.get("val", "labelled") for x in d.get("labels", []))
+    if isinstance(e := media.get("external"), dict):
+        uri = safe_url(e.get("uri"))
+        external = (uri, e.get("title") or "Link", e.get("description") or "")
+        external_thumb = safe_https_url(e.get("thumb")) if uri else ""
+        labels += tuple(x.get("val", "labelled") for x in e.get("labels") or ())
+        unsupported |= not uri
     if "video" in kind or "video" in media.get("$type", ""):
         playlist = safe_https_url(media.get("playlist", ""))
         if playlist:
@@ -531,7 +538,6 @@ def post_from(d: dict, depth=0) -> Post:
             unsupported = True
     reply = rec.get("reply") or {}
     root = reply.get("root")
-    labels = tuple(x.get("val", "labelled") for x in d.get("labels", []))
     return Post(
         uri=d.get("uri", ""),
         cid=d.get("cid", ""),
@@ -550,6 +556,7 @@ def post_from(d: dict, depth=0) -> Post:
         images=tuple(images),
         quote=quoted,
         external=external,
+        external_thumb=external_thumb,
         video=video,
         unsupported_attachment=unsupported,
         labels=labels,

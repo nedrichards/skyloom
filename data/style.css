@@ -116,3 +116,14 @@ button.post-action, menubutton.post-action > button, button.post-menu-item {
   padding: 0;
   border: 0;
 }
+
+.link-card {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 4px;
+}
+.link-card button .dim-label { font-weight: normal; }
+.link-thumbnail {
+  background: alpha(currentColor, 0.06);
+  border-radius: 8px;
+}
