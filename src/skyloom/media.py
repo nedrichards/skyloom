@@ -7,6 +7,8 @@ import tempfile
 import threading
 import weakref
 from collections import OrderedDict
+from contextlib import nullcontext
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,43 +19,50 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GdkPixbuf, GLib  # noqa: E402
 
+from .domain import safe_https_url  # noqa: E402
 from .errors import UserError  # noqa: E402
 from .image_cache import digest  # noqa: E402
 
 
 def image_origin(url):
     """Only the photo CDN and the two exact video-thumbnail routes are fetched."""
-    try:
-        parsed = urlparse(url)
-        if (
-            parsed.scheme != "https"
-            or parsed.port not in (None, 443)
-            or parsed.username is not None
-            or parsed.password is not None
-        ):
-            return None
-        if parsed.hostname == "cdn.bsky.app":
-            return "photo"
-        prefix = {"video.bsky.app": "/watch/", "video.cdn.bsky.app": "/hls/"}.get(parsed.hostname)
-        if (
-            prefix
-            and parsed.path.startswith(prefix)
-            and parsed.path.endswith("/thumbnail.jpg")
-            and len(parsed.path.split("/")) == 5
-        ):
-            return "video"
-    except ValueError:
+    if not safe_https_url(url):
         return None
+    parsed = urlparse(url)
+    if parsed.port not in (None, 443):
+        return None
+    if parsed.hostname == "cdn.bsky.app":
+        return "photo"
+    prefix = {"video.bsky.app": "/watch/", "video.cdn.bsky.app": "/hls/"}.get(parsed.hostname)
+    if (
+        prefix
+        and parsed.path.startswith(prefix)
+        and parsed.path.endswith("/thumbnail.jpg")
+        and len(parsed.path.split("/")) == 5
+    ):
+        return "video"
     return None
 
 
-async def image_bytes(url):
+def image_client():
+    # Public CDN connections only. Never retain cookies between downloads.
+    return httpx.AsyncClient(
+        timeout=15,
+        follow_redirects=False,
+        limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
+        headers={"Accept-Encoding": "identity"},
+    )
+
+
+async def image_bytes(url, client=None):
     origin = image_origin(url)
     if origin is None:
         raise UserError("Open this image externally to view it.")
-    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+    pool = image_client() if client is None else nullcontext(client)
+    async with pool as connection, asyncio.timeout(45):
         for hop in range(3):
-            async with client.stream("GET", url) as response:
+            async with connection.stream("GET", url) as response:
                 if origin == "video" and response.is_redirect:
                     location = response.headers.get("location")
                     if not location or hop == 2:
@@ -64,13 +73,14 @@ async def image_bytes(url):
                     url = target
                     continue
                 response.raise_for_status()
-                parts, size = [], 0
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise UserError("This image uses an unsupported transfer encoding.")
+                payload = bytearray()
                 async for part in response.aiter_bytes():
-                    size += len(part)
-                    if size > 8_000_000:
+                    if len(payload) + len(part) > 8_000_000:
                         raise UserError("Image download is too large.")
-                    parts.append(part)
-                return b"".join(parts)
+                    payload.extend(part)
+                return bytes(payload)
     raise UserError("The video preview is unavailable.")
 
 
@@ -185,11 +195,17 @@ class Images:
         self._peak_resident_bytes = 0
         self.sem = asyncio.Semaphore(4)
         self.inflight = {}
+        self.client = None
         self.auto_download_allowed = lambda: True
         self.disk, self.account, self.token = disk, None, None
         self.disk_entries = set()
         self.generation = 0
         self.disk_error = False
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.aclose()
+            self.client = None
 
     def use_account(self, account):
         with self._cache_lock:
@@ -361,7 +377,11 @@ class Images:
                     payload = await asyncio.to_thread(path.read_bytes)
                     pix = await asyncio.to_thread(decode_texture, payload)
             else:
-                payload = await image_bytes(url)
+                if generation != self.generation:
+                    raise asyncio.CancelledError
+                if self.client is None:
+                    self.client = image_client()
+                payload = await image_bytes(url, self.client)
                 pix = await asyncio.to_thread(decode_texture, payload)
                 if self.disk and account:
                     try:

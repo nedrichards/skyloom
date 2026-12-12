@@ -121,7 +121,10 @@ class Application(Adw.Application):
                 for checkpoint in checkpoints:
                     await self.service.save_feed_state(*checkpoint)
             finally:
-                await self.service.close()
+                try:
+                    await self.images.close()
+                finally:
+                    await self.service.close()
 
         self.worker.close(cleanup())
         Adw.Application.do_shutdown(self)

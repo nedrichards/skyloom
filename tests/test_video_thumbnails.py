@@ -143,3 +143,43 @@ class VideoThumbnailDownloads(unittest.IsolatedAsyncioTestCase):
 
         with transport(response), self.assertRaisesRegex(UserError, "too large"):
             await image_bytes(WATCH)
+
+    async def test_reuse_connections_without_cookies_or_authorization(self):
+        from skyloom.media import Images
+
+        pix = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 8, 8)
+        pix.fill(0x3584E4FF)
+        _ok, payload = pix.save_to_bufferv("png", [], [])
+        calls = []
+
+        def response(request):
+            self.assertNotIn("Cookie", request.headers)
+            self.assertNotIn("Authorization", request.headers)
+            self.assertEqual(request.headers["Accept-Encoding"], "identity")
+            calls.append(request.url.path)
+            return httpx.Response(
+                200, headers={"Set-Cookie": "fixture=unused; Path=/"}, content=payload
+            )
+
+        with transport(response):
+            images = Images(".")
+            await images.get("https://cdn.bsky.app/img/a")
+            pool = images.client
+            await images.get("https://cdn.bsky.app/img/b")
+            self.assertIs(images.client, pool)
+            self.assertFalse(pool.cookies)
+            await images.close()
+            self.assertTrue(pool.is_closed)
+        self.assertEqual(calls, ["/img/a", "/img/b"])
+
+    async def test_reject_encoded_images_before_stream_decoding(self):
+        from skyloom.errors import UserError
+        from skyloom.media import image_bytes
+
+        def response(request):
+            return httpx.Response(
+                200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"unused")
+            )
+
+        with transport(response), self.assertRaisesRegex(UserError, "encoding"):
+            await image_bytes(WATCH)
