@@ -1,6 +1,5 @@
 """Private server bookmarks through the pinned SDK, separate from reading positions."""
 
-import re
 import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -8,6 +7,7 @@ from dataclasses import dataclass, replace
 from .confirmed import ConfirmedState
 from .domain import Page, Post, post_from
 from .errors import UserError
+from .feed_state import post_address
 from .sdk import page_items
 
 
@@ -101,7 +101,7 @@ class BookmarkService(ConfirmedState):
 
     async def bookmark(self, post, saved, *, expected_account=None):
         uri = post.uri
-        if not re.fullmatch(r"at://[^/?#]+/app\.bsky\.feed\.post/[A-Za-z0-9._:~-]{1,512}", uri):
+        if not post_address(uri):
             raise UserError("This post cannot be bookmarked. Refresh and try again.")
         async with self.authenticated():
             if expected_account is not None and self.account is not expected_account:

@@ -234,6 +234,53 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(len(flashes), 2)
         self.assertFalse(row.action_buttons[2].has_css_class("reaction-selected"))
 
+    def test_notification_activation_and_keyboard_links_use_the_same_target(self):
+        from skyloom.domain import Notice
+        from skyloom.interactions import Interactions
+        from skyloom.widgets import FeedView, NoticeRow
+
+        opened = []
+        self.window.profile = self.window.thread = opened.append
+        window = Adw.Window()
+        self.addCleanup(window.destroy)
+        interactions = Interactions(window)
+        view = FeedView(self.window, render=lambda n: NoticeRow(n, self.window))
+        self.addCleanup(view.close)
+        actor = self.post.author
+        own = self.post.uri
+        parent = "at://did:example:other/app.bsky.feed.post/2"
+        notice = Notice(actor, "reply", own, parent, False, self.post.created)
+        row = NoticeRow(notice, self.window)
+        self.addCleanup(row.retire)
+        for reason, subject, target in (
+            ("reply", parent, own),
+            ("quote", parent, own),
+            ("mention", parent, own),
+            ("subscribed-post", "", own),
+            ("repost", parent, parent),
+            ("like", parent, parent),
+            ("like-via-repost", parent, parent),
+            ("repost-via-repost", parent, parent),
+            ("follow", parent, actor.did),
+            ("starterpack-joined", parent, actor.did),
+            ("like", "at://did:example:b/app.bsky.feed.generator/key", actor.did),
+            ("like", "at://did:example:b/app.bsky.feed.post/..", actor.did),
+            ("repost", parent + "x" * 512, actor.did),
+            ("verified", "", actor.did),
+            ("future-event", "", actor.did),
+        ):
+            with self.subTest(reason=reason):
+                current = replace(notice, reason=reason, subject=subject)
+                row.bind_notice(current)
+                row.row.emit("activated")
+                view.set_items([current], lambda item: item.uri)
+                view.list.emit("activate", 0)
+                self.assertEqual(opened[-2:], [target, target])
+                path = target.removeprefix("at://").replace("/app.bsky.feed.post/", "/post/")
+                self.assertEqual(
+                    interactions.selected_link(current), "https://bsky.app/profile/" + path
+                )
+
     def test_notification_read_updates_preserve_objects_widgets_and_focus(self):
         from skyloom.domain import Notice
         from skyloom.widgets import FeedView, NoticeRow

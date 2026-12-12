@@ -413,6 +413,13 @@ class FeedGapRow(Gtk.Box):
         self.signals.disconnect()
 
 
+def open_notice(window, notice):
+    if uri := notice.post_uri:
+        window.thread(uri)
+    else:
+        window.profile(notice.author.did)
+
+
 class NoticeRow(Gtk.ListBox):
     """Read-state changes keep the native notification row and its focus intact."""
 
@@ -439,13 +446,7 @@ class NoticeRow(Gtk.ListBox):
         self.signals.connect(
             self.row,
             "activated",
-            lambda _: (
-                None
-                if self.notice is None
-                else window.profile(self.notice.author.did)
-                if self.notice.reason == "follow"
-                else window.thread(self.notice.subject or self.notice.uri)
-            ),
+            lambda _: open_notice(window, self.notice) if self.notice is not None else None,
         )
         self.append(self.row)
         self.update_notice(notice)
@@ -893,11 +894,7 @@ class FeedView(Gtk.Box):
         elif item and isinstance(item.post, Author):
             self.window.profile(item.post.did)
         elif item and isinstance(item.post, Notice):
-            notice = item.post
-            if notice.reason == "follow":
-                self.window.profile(notice.author.did)
-            else:
-                self.window.thread(notice.subject or notice.uri)
+            open_notice(self.window, item.post)
 
     def unbind(self, _factory, item):
         binding = getattr(item, "_changed", None)

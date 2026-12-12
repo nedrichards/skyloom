@@ -422,12 +422,11 @@ class Interactions:
         if isinstance(item, Author):
             return "https://bsky.app/profile/" + quote(item.did, safe=":")
         if isinstance(item, Notice):
-            uri = item.subject or item.uri
-            parts = uri.removeprefix("at://").split("/")
-            if len(parts) == 3 and parts[1] == "app.bsky.feed.post":
-                return (
-                    f"https://bsky.app/profile/{quote(parts[0], safe=':')}/post/{quote(parts[2])}"
-                )
+            uri = item.post_uri
+            if not uri:
+                return self.selected_link(item.author)
+            actor, _, key = uri.removeprefix("at://").split("/")
+            return f"https://bsky.app/profile/{quote(actor, safe=':')}/post/{quote(key)}"
         return ""
 
     def command(self, command):

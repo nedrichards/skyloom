@@ -1,7 +1,6 @@
 """Owned thread/post gates, preserving fields belonging to other clients."""
 
 import json
-import re
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -10,6 +9,7 @@ from atproto_client.exceptions import AtProtocolError
 
 from .conversation import ThreadGap
 from .errors import UserError
+from .feed_state import post_address
 from .sdk import model_data, record_not_found
 
 THREAD = "app.bsky.feed.threadgate"
@@ -19,10 +19,10 @@ DISABLE = POST + "#disableRule"
 
 
 def post_parts(uri):
-    match = re.fullmatch(r"at://([^/?#]+)/app\.bsky\.feed\.post/([A-Za-z0-9._:~-]{1,512})", uri)
-    if not match or match[2] in (".", ".."):
+    parts = post_address(uri)
+    if not parts:
         raise UserError("This post address is invalid. Refresh and try again.")
-    return match[1], match[2]
+    return parts
 
 
 @dataclass(frozen=True, slots=True)

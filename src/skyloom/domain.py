@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import quote, urlparse
 
-from .feed_state import Bookmark, FeedGap
+from .feed_state import Bookmark, FeedGap, post_address
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +105,17 @@ class Notice:
     subject: str
     read: bool
     indexed_at: str
+
+    @property
+    def post_uri(self):
+        if self.reason in ("reply", "mention", "quote", "subscribed-post"):
+            uri = self.uri
+        elif self.reason in ("like", "repost", "like-via-repost", "repost-via-repost"):
+            uri = self.subject
+        else:
+            return ""
+        # Feed likes and other non-post events cannot be opened as threads.
+        return uri if post_address(uri) else ""
 
 
 def unique_posts(posts, known=()):

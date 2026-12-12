@@ -1,7 +1,18 @@
 """Serializable reading identities and bounded feed reconciliation, independent of GTK."""
 
 import math
+import re
 from dataclasses import dataclass
+
+
+def post_address(uri):
+    """Return a post's repository and record key, never a different collection."""
+    if not isinstance(uri, str):
+        return None
+    match = re.fullmatch(r"at://([^/?#\s]+)/app\.bsky\.feed\.post/([A-Za-z0-9._:~-]{1,512})", uri)
+    if not match or match[1] in (".", "..") or match[2] in (".", ".."):
+        return None
+    return match[1], match[2]
 
 
 @dataclass(frozen=True, slots=True)
