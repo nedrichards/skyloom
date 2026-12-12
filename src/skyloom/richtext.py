@@ -2,6 +2,7 @@
 
 import html
 import re
+from urllib.parse import quote
 
 import regex
 
@@ -31,6 +32,26 @@ def validate(text, attachments=(), video=None):
     return ""
 
 
+def facet_url(features):
+    """Use the first supported, usable feature on this UTF-8 span."""
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        kind = feature.get("$type")
+        if kind == "app.bsky.richtext.facet#link":
+            if url := safe_url(feature.get("uri")):
+                return url
+        elif kind == "app.bsky.richtext.facet#mention":
+            did = feature.get("did")
+            if isinstance(did, str) and did.startswith("did:"):
+                return "https://bsky.app/profile/" + quote(did, safe=":")
+        elif kind == "app.bsky.richtext.facet#tag":
+            tag = feature.get("tag")
+            if isinstance(tag, str) and tag and tag not in (".", ".."):
+                return "https://bsky.app/hashtag/" + quote(tag, safe="")
+    return ""
+
+
 def markup(text, facets=()):
     if not facets:
         # Most rows have no facets: escaping needs neither a UTF-8 copy nor the
@@ -46,37 +67,21 @@ def markup(text, facets=()):
         if type(a) is int and type(b) is int and isinstance(f.get("features"), (list, tuple)):
             valid.append(f)
     for facet in sorted(valid, key=lambda f: f["index"]["byteStart"]):
-        try:
-            start, end = facet["index"]["byteStart"], facet["index"]["byteEnd"]
-            if not (offset <= start < end <= len(raw)):
-                continue
-            before = raw[offset:start].decode("utf-8")
-            label = raw[start:end].decode("utf-8")
-            raw[end:].decode("utf-8")
-            feature = facet["features"][0]
-            kind = feature.get("$type", "")
-            url = ""
-            if kind.endswith("#link"):
-                url = safe_url(feature.get("uri", ""))
-            elif kind.endswith("#mention"):
-                from urllib.parse import quote
-
-                url = "https://bsky.app/profile/" + quote(feature.get("did", ""), safe=":")
-            elif kind.endswith("#tag"):
-                from urllib.parse import quote
-
-                url = "https://bsky.app/hashtag/" + quote(feature.get("tag", ""))
-            result.extend(
-                (
-                    html.escape(before),
-                    f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
-                    if url
-                    else html.escape(label),
-                )
-            )
-            offset = end
-        except KeyError, IndexError, TypeError, AttributeError, UnicodeDecodeError:
+        start, end = facet["index"]["byteStart"], facet["index"]["byteEnd"]
+        if not (offset <= start < end <= len(raw)):
             continue
+        url = facet_url(facet["features"])
+        if not url:
+            continue
+        try:
+            # Decoding the span already checks both boundaries. The input is
+            # valid UTF-8, so there is no need to decode the suffix each time.
+            label = raw[start:end].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        result.append(html.escape(raw[offset:start].decode("utf-8")))
+        result.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>')
+        offset = end
     result.append(html.escape(raw[offset:].decode("utf-8")))
     return "".join(result)
 
