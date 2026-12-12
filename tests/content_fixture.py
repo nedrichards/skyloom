@@ -37,6 +37,7 @@ class ContentFixture:
             revealed_labels={},
             images=SimpleNamespace(
                 get=get,
+                cached=lambda _key: None,
                 has_cached=lambda *_args: False,
                 bind=lambda *_: None,
                 unbind=lambda *_: None,

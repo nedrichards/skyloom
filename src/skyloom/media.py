@@ -218,7 +218,7 @@ class Images:
             # Existing native consumers still own their paintables until released.
             # Keep them in the residency total across account invalidation.
 
-    def _cached(self, key):
+    def cached(self, key):
         with self._cache_lock:
             paintable = self.cache.get(key)
             if paintable is not None:
@@ -240,7 +240,7 @@ class Images:
             self.cache[key] = paintable
             self.cache.move_to_end(key)
             self._trim_locked()
-            self._residency_locked()
+            self._update_peak_locked()
 
     def trim(self):
         """Apply current decoded-cache budgets; native bindings are released by their owner."""
@@ -260,11 +260,20 @@ class Images:
         """Track a native consumer's texture until unbind or consumer destruction."""
         with self._cache_lock:
             self._bindings[consumer] = paintable
-            self._residency_locked()
+            # Cache insertion already counted this texture. A second owner
+            # cannot raise the peak unless its pixels are outside the LRU.
+            if not any(value is paintable for value in reversed(self.cache.values())):
+                self._update_peak_locked()
 
     def unbind(self, consumer):
         with self._cache_lock:
             self._bindings.pop(consumer, None)
+
+    def _update_peak_locked(self):
+        unique = {id(value): value for value in self.cache.values()}
+        unique.update((id(value), value) for value in self._bindings.values())
+        size = sum(texture_bytes(value) for value in unique.values())
+        self._peak_resident_bytes = max(self._peak_resident_bytes, size)
 
     def _residency_locked(self):
         cached = {id(value): value for value in self.cache.values()}
@@ -311,7 +320,7 @@ class Images:
 
     async def get(self, url, local=False, *, explicit=False):
         cache_key = (url, local)
-        cached = self._cached(cache_key)
+        cached = self.cached(cache_key)
         if cached is not None:
             return cached
         with self._cache_lock:
@@ -344,11 +353,11 @@ class Images:
     async def _get(self, url, local, *, explicit, context):
         generation, account, token = context
         key = (url, local)
-        cached = self._cached(key) if generation == self.generation else None
+        cached = self.cached(key) if generation == self.generation else None
         if cached is not None:
             return cached
         async with self.sem:
-            cached = self._cached(key) if generation == self.generation else None
+            cached = self.cached(key) if generation == self.generation else None
             if cached is not None:
                 return cached
             if not local and self.disk and account:

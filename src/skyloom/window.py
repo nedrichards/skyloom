@@ -2241,7 +2241,6 @@ class Window(Adw.ApplicationWindow):
         self.login_button.set_sensitive(True)
         self.login_feedback.set_label("Signed out. Use a dedicated app password to sign in again.")
         self.handle.set_text("")
-        self.images.cache.clear()
         self.revealed_labels.clear()
         shell = self.stack.get_child_by_name("shell")
         if shell:

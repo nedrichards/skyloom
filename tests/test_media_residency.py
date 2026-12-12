@@ -28,13 +28,26 @@ class MediaResidencyTests(unittest.TestCase):
         for index in range(3):
             images._remember(images.generation, (str(index), False), textures[index])
         self.assertEqual(list(images.cache), [("1", False), ("2", False)])
-        self.assertIs(images._cached(("1", False)), textures[1])
+        self.assertIs(images.cached(("1", False)), textures[1])
         images._remember(images.generation, ("3", False), textures[3])
         self.assertEqual(list(images.cache), [("1", False), ("3", False)])
         self.assertEqual(images.residency()["cache_bytes"], 800)
         images.max_cache_entries = 1
         images.trim()
         self.assertEqual(list(images.cache), [("3", False)])
+
+    def test_cached_bind_does_not_reread_texture_dimensions(self):
+        from unittest.mock import patch
+
+        images = Images(".")
+        texture = Texture()
+        images._remember(images.generation, ("one", False), texture)
+        consumers = [Consumer() for _ in range(10)]
+        with patch("skyloom.media.texture_bytes", side_effect=AssertionError("Remeasured")):
+            for consumer in consumers:
+                images.bind(consumer, texture)
+        self.assertEqual(images.residency()["peak_resident_bytes"], 400)
+        self.assertEqual(images.residency()["bound_consumers"], 10)
 
     def test_bound_consumers_remain_counted_after_cache_eviction(self):
         images = Images(".", max_cache_bytes=400)

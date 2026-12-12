@@ -297,7 +297,7 @@ def avatar(author, window, size=44, *, pending=None, widget=None):
             window.images.unbind(w)
 
         def load(*, automatic_media=False):
-            cached = getattr(window.images, "cache", {}).get((author.avatar, author.avatar_local))
+            cached = window.images.cached((author.avatar, author.avatar_local))
             if cached is not None:
                 loaded(cached)
                 return None
@@ -2136,7 +2136,7 @@ class PostRow(Gtk.Box):
             self.image_releases.append((pic, release))
 
             def load(*, automatic_media=False):
-                cached = getattr(self.window.images, "cache", {}).get((media.url, media.local))
+                cached = self.window.images.cached((media.url, media.local))
                 if cached is not None:
                     loaded(cached)
                     return None
