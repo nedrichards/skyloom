@@ -90,6 +90,25 @@ class StartupTests(StartupFixture, unittest.TestCase):
         self.assertIsNone(view.feed.refresh_error)
         self.assertEqual(attempts, [("following", None), ("following", None)])
 
+    def test_notifications_map_with_auto_refresh_and_stale_count(self):
+        from skyloom.refresh import Connection
+
+        self.open(self.restored_account)
+        self.wait(lambda: self.window.stack.get_visible_child_name() == "shell")
+        self.wait(lambda: not self.app.worker.pending)
+        self.window.is_active = lambda: True
+        self.window.interactions.connection = Connection()
+        self.app.settings.set_boolean("auto-refresh", True)
+        self.app.service.seen = True
+        self.window.unread_received(1)
+        with patch("sys.excepthook") as errors:
+            self.window.notifications()
+            page = self.window.nav.get_visible_page()
+            view = next(v for v in self.window.views if v.is_ancestor(page))
+            self.wait(lambda: view.get_mapped() and view.model.get_n_items() > 0)
+            errors.assert_not_called()
+        self.assertEqual(self.window.notification_label.get_label(), "Notifications")
+
     def test_staged_notifications_apply_the_confirmed_seen_cutoff(self):
         from dataclasses import replace
 
@@ -134,9 +153,21 @@ class StartupTests(StartupFixture, unittest.TestCase):
             if isinstance(widget, Gtk.Button)
             and widget.get_tooltip_text() == "Mark all notifications as seen"
         )
+        self.assertEqual(mark.get_icon_name(), "object-select-symbolic")
+        filters = next(widget for widget in walk(page) if isinstance(widget, Gtk.DropDown))
+        filters.set_selected(1)
+        self.assertEqual(view.model.get_n_items(), 0)
+        filters.set_selected(2)
+        self.assertEqual(view.model.get_n_items(), 1)
         mark.emit("clicked")
-        self.wait(lambda: view.model.get_item(0).post.read)
+        self.wait(lambda: view.model.get_n_items() == 0)
+        self.assertEqual(view.paging.message, "No unread notifications.")
         self.assertTrue(view.apply_update())
+        self.assertEqual(view.model.get_n_items(), 1)
+        self.assertEqual(view.model.get_item(0).post.uri, new.uri)
+        filters.set_selected(1)
+        self.assertEqual(view.model.get_item(0).post.uri, old.uri)
+        filters.set_selected(0)
         self.assertEqual(
             [view.model.get_item(i).post.read for i in range(view.model.get_n_items())],
             [False, True],

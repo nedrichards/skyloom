@@ -2023,8 +2023,40 @@ class Window(Adw.ApplicationWindow):
         )
         view.refresh = lambda: load()
         view.auto_key = "notifications"
-        view.auto_refresh = lambda: load(automatic=True)
-        toolbar.set_content(view)
+
+        filters = Gtk.DropDown.new_from_strings(["All", "Read", "Unread"])
+        filters.set_tooltip_text("Filter notifications")
+        filters.update_property([Gtk.AccessibleProperty.LABEL], ["Filter notifications"])
+        header.set_title_widget(filters)
+
+        def display(*, reset=False, loaded=False):
+            mode = filters.get_selected()
+            visible = [n for n in records.items if not mode or n.read == (mode == 1)]
+            added = view.set_items(visible, notice_key, reset=reset)
+            if not loaded and (view.paging.busy or view.paging.error):
+                return
+            message = ""
+            if not visible:
+                if records.cursor:
+                    message = "No matches here. Load more to check older notifications."
+                else:
+                    message = (
+                        "You’re all caught up.",
+                        "No read notifications.",
+                        "No unread notifications.",
+                    )[mode]
+            view.paging.complete(records.cursor, len(visible) if reset else added, message)
+
+        def filter_changed(*_args):
+            if (
+                filters.get_selected() == 2
+                and all(n.read for n in records.items)
+                and view.apply_update()
+            ):
+                return
+            display(reset=True)
+
+        filters.connect("notify::selected", filter_changed)
 
         def reconcile_seen(notices):
             return tuple(with_seen_cutoff(n, state["seen_cutoff"]) for n in notices)
@@ -2037,13 +2069,8 @@ class Window(Adw.ApplicationWindow):
             place = view.interaction.capture()
             records.merge(notices, next_cursor, reset=reset, anchor=place.key if place else None)
             view.clear_update()
-            added = view.set_items(records.items, notice_key, reset=reset)
             view.load_more = lambda: load(False)
-            view.paging.complete(
-                records.cursor,
-                view.model.get_n_items() if reset else added,
-                "You’re all caught up." if not records.items else "",
-            )
+            display(reset=reset, loaded=True)
 
             def seen():
                 if self.read_only or getattr(mark, "online_busy", False):
@@ -2059,7 +2086,7 @@ class Window(Adw.ApplicationWindow):
                     # current scroll/focus instead of starting a corrective scroll.
                     state["seen_cutoff"] = cutoff
                     records.items = [with_seen_cutoff(n, cutoff) for n in records.items]
-                    view.set_items(records.items, notice_key)
+                    display()
                     self.toast("Notifications marked as seen")
                     self.worker.submit(
                         self.service.unread(),
@@ -2101,8 +2128,21 @@ class Window(Adw.ApplicationWindow):
             def done(value):
                 if reset:
                     policy.finished(time.time(), True)
+                    newest = reconcile_seen(value[0])
+                    unread = sum(not notice.read for notice in newest)
+                    if value[1] and unread == len(newest):
+                        self.worker.submit(
+                            self.service.unread(),
+                            guard(self, page, self.unread_received),
+                            lambda _msg: None,
+                        )
+                    else:
+                        self.unread_received(unread)
                 if automatic:
-                    notices = reconcile_seen(value[0])
+                    notices = newest
+                    if filters.get_selected() == 2 and unread and not view.model.get_n_items():
+                        apply(value, True)
+                        return
                     known = {notice_key(n) for n in records.items}
                     count = sum(notice_key(n) not in known for n in notices)
                     if list(notices) != records.items[: len(notices)]:
@@ -2146,7 +2186,11 @@ class Window(Adw.ApplicationWindow):
         self.online_control(mark, ready=False)
         header.pack_end(mark)
         header.pack_end(button("view-refresh-symbolic", "Refresh notifications", lambda: load()))
+        # Mapping synchronously checks automatic refresh. Register the initial
+        # request first so it cannot race a second load or see unbound callbacks.
+        view.auto_refresh = lambda: load(automatic=True)
         load()
+        toolbar.set_content(view)
 
     def preferences(self):
         Preferences(self).present(self)

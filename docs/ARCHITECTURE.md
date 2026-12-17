@@ -107,7 +107,12 @@ invitation to retry.
 
 Notification reads apply the confirmed seen timestamp only to older records.
 Unread-count requests pass the SDK's explicit `seen_at` cutoff, allowing newer
-notifications to remain unread. The Notifications view reapplies the confirmed
+notifications to remain unread. A positive count is checked against one newest
+page of up to 40 notifications. The badge uses the rows' read flags once the
+page reaches a read item or the end. This assumes newest-first ordering and a
+single seen cutoff. If all rows are unread and another page exists, the badge
+retains the larger of the server count and the number already visible.
+The Notifications view reapplies the confirmed
 cutoff when it displays a staged refresh. No mutation is automatically retried.
 
 ## Storage locations and retention

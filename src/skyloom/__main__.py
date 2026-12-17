@@ -74,7 +74,11 @@ def main():
                 app.quit()
 
         sys.excepthook = failed
-    result = app.run([sys.argv[0]])
+    try:
+        result = app.run([sys.argv[0]])
+    except KeyboardInterrupt:
+        # PyGObject re-raises SIGINT after the application shutdown handlers.
+        return 130
     if app.callback_failed:
         return 1
     if hasattr(app, "smoke_runner") and app.smoke_runner.failure:

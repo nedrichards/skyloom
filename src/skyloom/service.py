@@ -569,24 +569,27 @@ class Service(BookmarkService, ProfileService, ThreadService):
 
     async def notifications(self, cursor=None):
         async with self.authenticated():
-            result = await self.client.app.bsky.notification.list_notifications(
-                {"limit": 40, "cursor": cursor}
+            return await self._notification_page(cursor)
+
+    async def _notification_page(self, cursor):
+        result = await self.client.app.bsky.notification.list_notifications(
+            {"limit": 40, "cursor": cursor}
+        )
+        items = tuple(
+            Notice(
+                self.confirmed().author(author_from(data(item.author))),
+                item.reason,
+                item.uri,
+                item.reason_subject or "",
+                item.is_read,
+                item.indexed_at,
             )
-            items = tuple(
-                Notice(
-                    self.confirmed().author(author_from(data(item.author))),
-                    item.reason,
-                    item.uri,
-                    item.reason_subject or "",
-                    item.is_read,
-                    item.indexed_at,
-                )
-                for item in result.get_page_items()
-            )
-            seen = self.confirmed().fields("notification", "seen").get("timestamp")
-            if seen:
-                items = tuple(with_seen_cutoff(notice, seen) for notice in items)
-            return items, result.cursor, self.client.get_current_time_iso()
+            for item in result.get_page_items()
+        )
+        seen = self.confirmed().fields("notification", "seen").get("timestamp")
+        if seen:
+            items = tuple(with_seen_cutoff(notice, seen) for notice in items)
+        return items, result.cursor, self.client.get_current_time_iso()
 
     async def mark_seen(self, timestamp):
         async with self.authenticated():
@@ -601,7 +604,16 @@ class Service(BookmarkService, ProfileService, ThreadService):
         async with self.authenticated():
             timestamp = self.confirmed().fields("notification", "seen").get("timestamp")
             params = models.AppBskyNotificationGetUnreadCount.Params(seen_at=timestamp)
-            return (await self.client.app.bsky.notification.get_unread_count(params)).count
+            count = (await self.client.app.bsky.notification.get_unread_count(params)).count
+            if not count:
+                return 0
+            # A stale aggregate can outlive the last visible unread notification.
+            # Check one newest page with exactly the same seen cutoff as the list.
+            notices, cursor, _ = await self._notification_page(None)
+            unread = sum(not notice.read for notice in notices)
+            if cursor and unread == len(notices):
+                return max(count, unread)
+            return unread
 
     def drafts(self):
         return self._local("drafts")

@@ -1,5 +1,16 @@
 # Validation status
 
+## Notification visibility — 17 December 2026
+
+The desktop document portal mount was disconnected, blocking the Flatpak
+step of `./scripts/check.sh` after lint, desktop and schema validation. Running
+the same native gate with `--no-documents-portal` passed all 459 tests on rerun,
+including automatic refresh during map and a stale positive count. The installed
+x86_64 search demo passed, including notification filters and the tick. GTK
+reported width measurement warnings during resizing. Terminal Ctrl+C produced
+no traceback (outer Flatpak status 1, in-process SIGINT status 130). No live
+account was tested.
+
 ## Security, performance and interaction review — 12 December 2026
 
 ### Changes and rollback

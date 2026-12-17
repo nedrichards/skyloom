@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Filter notifications by All, Read or Unread. Show Unread below the time
+  and check positive sidebar counts against the newest notifications.
+- Fix an automatic refresh error when opening Notifications. Exit quietly
+  with status 130 when interrupted from a terminal with Ctrl+C.
 - Open replies, mentions and quotes directly from Notifications. Show the
   handle, activity and time, and use the same destination for keyboard actions.
 - Show the destination host and an optional thumbnail on link cards. Open

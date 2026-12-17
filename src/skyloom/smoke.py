@@ -970,6 +970,11 @@ class Smoke:
             for control in self.w.online_controls
             if control.get_tooltip_text() == "Mark all notifications as seen"
         )
+        self.notice_filter = self.notice_mark.get_ancestor(Adw.HeaderBar).get_title_widget()
+        self.notice_filter.set_selected(2)
+        assert self.notice_view.model.get_n_items() == 2
+        if not self.capture("notifications-unread-480-light"):
+            return False
         self.w.service.offline = True
         self.w.refresh_monitor.changed()
         assert not self.notice_mark.get_sensitive()
@@ -983,6 +988,12 @@ class Smoke:
     def notifications_marked(self) -> bool:
         if not self.notice_mark.get_sensitive():
             return False
+        assert self.notice_view.model.get_n_items() == 0
+        if not self.capture("notifications-cleared-480-light"):
+            return False
+        self.notice_filter.set_selected(1)
+        assert self.notice_view.model.get_n_items() == 3
+        self.notice_filter.set_selected(0)
         assert all(
             self.notice_view.model.get_item(i).post.read
             for i in range(self.notice_view.model.get_n_items())

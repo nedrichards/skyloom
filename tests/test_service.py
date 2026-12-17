@@ -222,7 +222,7 @@ class Contract(unittest.IsolatedAsyncioTestCase):
                         "reason": "like",
                         "reasonSubject": URI,
                         "record": self.post["record"],
-                        "isRead": False,
+                        "isRead": getattr(self, "notice_read", False),
                         "indexedAt": "2026-10-26T10:00:00Z",
                     }
                 ]
@@ -879,12 +879,19 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         self.service.account = replace(self.service.account)
         self.assertFalse((await self.service.profile(DID)).following)
 
+    async def test_stale_positive_badge_is_checked_against_visible_notifications(self):
+        await self.login()
+        self.notice_read = True
+        self.assertEqual(await self.service.unread(), 0)
+        self.notice_read = False
+        self.assertEqual(await self.service.unread(), 1)
+
     async def test_seen_marker_preserves_new_notifications_and_uses_cutoff_query(self):
         await self.login()
         await self.service.mark_seen("2026-10-26T10:00:00Z")
         self.assertTrue((await self.service.notifications())[0][0].read)
-        await self.service.unread()
-        self.assertEqual(self.requests[-1][2]["seenAt"], "2026-10-26T10:00:00Z")
+        self.assertEqual(await self.service.unread(), 0)
+        self.assertEqual(self.requests[-2][2]["seenAt"], "2026-10-26T10:00:00Z")
         self.service.confirmed().remember("notification", "seen", timestamp="2026-10-26T09:59:00Z")
         self.assertFalse((await self.service.notifications())[0][0].read)
 
@@ -1012,8 +1019,8 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AtProtocolError):
             await self.service.mark_seen("2026-11-14T11:00:00Z")
         self.fail_response = None
-        await self.service.unread()
-        self.assertEqual(self.requests[-1][2]["seenAt"], "2026-11-14T10:00:00Z")
+        self.assertEqual(await self.service.unread(), 0)
+        self.assertEqual(self.requests[-2][2]["seenAt"], "2026-11-14T10:00:00Z")
 
 
 class CooldownTests(unittest.IsolatedAsyncioTestCase):

@@ -88,6 +88,9 @@ session until cleanup succeeds.
   browser. Drag across post text to select it, then press Ctrl+C to copy it.
   On a link card, select **Link details** to read the full description,
   inspect the address or copy the link without opening the website.
+- In Notifications, use the header menu to show **All**, **Read** or **Unread**.
+  Choose **Load more** to check older pages when there are no matches. The tick
+  marks all notifications through the last load as seen, regardless of filter.
 - In Notifications, open a reply, mention or quote to read that post. Likes and
   reposts lead to the affected post when available. Other events open the
   account's profile. Hover over a post or notification time for the local date
